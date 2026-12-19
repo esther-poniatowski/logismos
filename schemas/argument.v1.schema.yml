@@ -57,6 +57,7 @@ properties:
             anyOf:
               - required: [evidence]
               - required: [premises]
+              - required: [derivation]
             dependentRequired:
               evidence: [type]
             properties:
@@ -76,6 +77,12 @@ properties:
                 pattern: '\S'
                 x-kind: markdown-line
                 description: Cite the figure, table, theorem, simulation, or passage that gives the evidence.
+              derivation:
+                $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/target
+                x-target-contract: ['logismos:derivation@1']
+                required: [id, unit]
+                title: Derivation consequence
+                description: Cite the consequence of a derivation that supports this claim.
               premises:
                 title: Premises
                 type: array

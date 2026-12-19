@@ -1,0 +1,14 @@
+name: logismos
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pytest
+  - pip
+  - pip:
+      - anagraphe-read @ git+https://github.com/esther-poniatowski/anagraphe.git@9b4b31d03cf91e1a7e0680b39fce6ca7129f7163#subdirectory=packages/read-python
+      - anagraphe @ git+https://github.com/esther-poniatowski/anagraphe.git@9b4b31d03cf91e1a7e0680b39fce6ca7129f7163
+      - hodegos @ git+https://github.com/esther-poniatowski/hodegos.git@8b79ceea43169478ec1210c5670616b0de665b86
+      - kleisis @ git+https://github.com/esther-poniatowski/kleisis.git@17ffcb6fcb972c5729b318061b97a0f2a28c2d82
+      - merismos @ git+https://github.com/esther-poniatowski/merismos.git@74267731c172676ace9cee9ea224d74d118b1f32
+      - elenchos @ git+https://github.com/esther-poniatowski/elenchos.git@9be0e5708d286705b93ac91078f4d8a259c213b2
