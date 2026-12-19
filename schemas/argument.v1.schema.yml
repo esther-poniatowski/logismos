@@ -1,0 +1,60 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: https://github.com/esther-poniatowski/logismos/schemas/argument.v1.schema.yml
+title: Brief argument
+type: object
+additionalProperties: false
+required: [_schema, claims]
+properties:
+  _schema:
+    const: logismos:argument@1
+  claims:
+    title: Claims
+    type: array
+    default: []
+    x-rules:
+      - check: unique-by
+        key: id
+    items:
+      type: object
+      additionalProperties: false
+      required: [statement]
+      properties:
+        id:
+          title: Claim label
+          type: string
+          minLength: 1
+          not: {const: contribution}
+          x-kind: label
+          description: Give the claim a stable label when a finding will cite it.
+        statement:
+          title: Claim
+          type: string
+          minLength: 1
+          pattern: '\S'
+          x-kind: markdown
+          description: State the claim in the authors' terms.
+        conditions:
+          title: Stated conditions
+          type: string
+          x-kind: markdown
+          description: Record the conditions given by the authors.
+        supports:
+          title: Supports
+          type: array
+          description: List the evidence offered for the claim.
+          items:
+            type: object
+            additionalProperties: false
+            required: [type, evidence]
+            properties:
+              type:
+                title: Support type
+                enum: [analytical, numerical, empirical, explanatory]
+                description: Classify the support by the method that produces it.
+              evidence:
+                title: Evidence location
+                type: string
+                minLength: 1
+                pattern: '\S'
+                x-kind: markdown-line
+                description: Cite the figure, table, theorem, simulation, or passage that gives the evidence.

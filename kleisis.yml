@@ -1,0 +1,26 @@
+_schema: kleisis:configuration@1
+paths:
+  owned_schemas: schemas
+  registry: specs/schema-registry.yml
+exports:
+  - logismos:argument@1
+  - logismos:derivation@1
+dependencies:
+  - id: anagraphe
+    source:
+      kind: git
+      repository: https://github.com/esther-poniatowski/anagraphe.git
+      commit: 9b4b31d03cf91e1a7e0680b39fce6ca7129f7163
+      archive_roots:
+        - packages/read-python/src/anagraphe_read/data/schemas
+        - specs/schema-registry.yml
+    registry: specs/schema-registry.yml
+  - id: ekphrasis
+    source:
+      kind: git
+      repository: https://github.com/esther-poniatowski/ekphrasis.git
+      commit: 6f4e79ed88d94e46added6b30a2d95bdb7bb70aa
+      archive_roots:
+        - specs/schema-registry.yml
+        - specs/schemas
+    registry: specs/schema-registry.yml

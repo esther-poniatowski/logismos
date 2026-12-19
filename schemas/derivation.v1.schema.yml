@@ -1,0 +1,194 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml
+title: Logismos derivation contract prototype
+description: A proof record with local dependencies and logical targets for external premises.
+type: object
+additionalProperties: false
+required: [_schema, id, type]
+x-identifier: id
+properties:
+  _schema:
+    const: logismos:derivation@1
+  id:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/record-id
+  type:
+    const: derivation
+  title:
+    type: string
+  sought:
+    oneOf:
+      - type: 'null'
+      - $ref: '#/$defs/sought'
+  subordinate:
+    type: array
+    items: {$ref: '#/$defs/sought'}
+  slots:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [symbol, introduced_by]
+      x-identifier: symbol
+      properties:
+        symbol: {$ref: '#/$defs/unit'}
+        reading: {type: [string, 'null']}
+        introduced_by:
+          $ref: '#/$defs/unit'
+          x-units: [moves, posits]
+  objects:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [id]
+      x-identifier: id
+      properties:
+        id: {$ref: '#/$defs/unit'}
+        form: {type: [string, 'null']}
+        expression: {type: [string, 'null']}
+        reading: {type: [string, 'null']}
+      anyOf:
+        - required: [expression]
+          properties: {expression: {type: string, minLength: 1}}
+        - required: [reading]
+          properties: {reading: {type: string, minLength: 1}}
+  posits:
+    type: array
+    description: Trial premises used in the proof.
+    items:
+      type: object
+      additionalProperties: false
+      required: [id, statement]
+      x-identifier: id
+      properties:
+        id: {$ref: '#/$defs/unit'}
+        kind: {type: [string, 'null']}
+        statement: {type: string, minLength: 1}
+        origin:
+          type: [object, 'null']
+          additionalProperties: false
+          required: [kind, ref]
+          properties:
+            kind: {type: [string, 'null']}
+            ref: {type: [string, 'null']}
+  moves:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [id, kind, inputs, outputs, warrant]
+      x-identifier: id
+      properties:
+        id: {$ref: '#/$defs/unit'}
+        kind: {type: string, minLength: 1}
+        inputs:
+          $ref: '#/$defs/inputs'
+          x-units: [objects, posits]
+        outputs:
+          $ref: '#/$defs/units'
+          x-units: [objects]
+        binds:
+          $ref: '#/$defs/units'
+          x-units: [slots]
+        warrant:
+          type: object
+          additionalProperties: false
+          required: [source, error]
+          properties:
+            source: {type: string, minLength: 1}
+            cites: {type: [string, 'null']}
+            error: {enum: [exact, controlled, uncontrolled, singular]}
+            regime: {type: [string, 'null']}
+            applies_because:
+              oneOf:
+                - type: 'null'
+                - $ref: '#/$defs/unit'
+              x-units: [interpretations]
+          if:
+            properties: {error: {const: controlled}}
+          then:
+            required: [regime]
+            properties: {regime: {type: string, minLength: 1}}
+  interpretations:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [id, of, kind, reading]
+      x-identifier: id
+      properties:
+        id: {$ref: '#/$defs/unit'}
+        of:
+          $ref: '#/$defs/dependency'
+          x-units: [objects, moves, segments, consequences]
+        kind: {type: string, minLength: 1}
+        reading: {type: string, minLength: 1}
+        grounds:
+          $ref: '#/$defs/inputs'
+          x-units: [objects, moves, posits, slots, segments, consequences]
+  segments:
+    type: array
+    description: A group of moves with declared inputs and outputs.
+    items:
+      type: object
+      additionalProperties: false
+      required: [id, moves, inputs, outputs]
+      x-identifier: id
+      properties:
+        id: {$ref: '#/$defs/unit'}
+        moves:
+          $ref: '#/$defs/units'
+          x-units: [moves]
+        inputs:
+          $ref: '#/$defs/inputs'
+          x-units: [objects, posits]
+        outputs:
+          $ref: '#/$defs/units'
+          x-units: [objects]
+        within:
+          $ref: '#/$defs/unit'
+          x-units: [segments]
+  consequences:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [id, from]
+      x-identifier: id
+      properties:
+        id: {$ref: '#/$defs/unit'}
+        from:
+          $ref: '#/$defs/unit'
+          x-units: [objects]
+        answers:
+          $ref: '#/$defs/unit'
+          x-units: [sought, subordinate]
+        principle:
+          $ref: '#/$defs/unit'
+          x-units: [interpretations]
+$defs:
+  unit:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/unit-id
+  units:
+    type: array
+    items: {$ref: '#/$defs/unit'}
+    uniqueItems: true
+  dependency:
+    oneOf:
+      - $ref: '#/$defs/unit'
+      - $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/target
+        required: [id, unit]
+  inputs:
+    type: array
+    items: {$ref: '#/$defs/dependency'}
+    uniqueItems: true
+  sought:
+    type: object
+    additionalProperties: false
+    required: [id, statement]
+    x-identifier: id
+    properties:
+      id: {$ref: '#/$defs/unit'}
+      statement: {type: string, minLength: 1}
+      type: {type: [string, 'null']}
+      condition: {type: [string, 'null']}
