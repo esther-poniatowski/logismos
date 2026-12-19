@@ -8,6 +8,7 @@ import sys
 import pytest
 import yaml
 from anagraphe_read import ADDRESSING_ID, addressing_schema
+from logismos.cli import main
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
@@ -59,6 +60,8 @@ def argument_workspace(tmp_path: Path) -> Path:
     schema_path.mkdir()
     schema = ROOT / "schemas/argument.v1.schema.yml"
     (schema_path / schema.name).write_bytes(schema.read_bytes())
+    derivation = ROOT / "schemas/derivation.v1.schema.yml"
+    (schema_path / derivation.name).write_bytes(derivation.read_bytes())
 
     def write(path: str, data: object) -> None:
         (tmp_path / path).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
@@ -78,6 +81,7 @@ def argument_workspace(tmp_path: Path) -> Path:
         "_schema": "kleisis:schema-registry@2",
         "schemas": {
             CONTRACT: f"schemas/{schema.name}",
+            "logismos:derivation@1": f"schemas/{derivation.name}",
             "test:review@1": "schemas/review.schema.yml",
         },
         "exports": [],
@@ -132,3 +136,32 @@ def test_premise_and_support_targets(argument_workspace: Path) -> None:
     for record in (result, reordered):
         passed = check(record)
         assert passed.returncode == 0, passed.stdout + passed.stderr
+
+
+
+def test_support_impact_command(
+    argument_workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Trace a failed premise from the CLI through the schema-bound workspace."""
+    result = {
+        **BASE,
+        "claims": [{
+            "id": "conclusion",
+            "statement": "Effect C follows.",
+            "supports": [
+                {"id": "support-measurement", "premises": [MEASUREMENT]},
+                {"id": "support-simulation", "type": "numerical", "evidence": "Figure 3"},
+            ],
+        }],
+    }
+    (argument_workspace / "result.yml").write_text(yaml.safe_dump(result), encoding="utf-8")
+    command = ["support-impact", BASE["id"], "argument.measurement#measured-effect"]
+    main([*command, "--root", str(argument_workspace)])
+    output = capsys.readouterr().out
+    assert "conclusion · Effect C follows." in output
+    assert "blocked: support-measurement" in output
+    assert "still available: support-simulation" in output
+    with pytest.raises(SystemExit) as invalid:
+        main(["support-impact", BASE["id"], "argument.measurement"])
+    assert invalid.value.code == 2
+    assert "must be written as RECORD#UNIT" in capsys.readouterr().err

@@ -4,6 +4,9 @@ channels:
 dependencies:
   - python=3.12
   - pytest
+  - jsonschema
+  - pyyaml
+  - referencing
   - pip
   - pip:
       - anagraphe-read @ git+https://github.com/esther-poniatowski/anagraphe.git@9b4b31d03cf91e1a7e0680b39fce6ca7129f7163#subdirectory=packages/read-python

@@ -16,6 +16,7 @@ properties:
   title:
     type: string
   sought:
+    x-identifier: id
     oneOf:
       - type: 'null'
       - $ref: '#/$defs/sought'

@@ -10,11 +10,11 @@ properties:
     const: logismos:argument@1
   id:
     $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/record-id
-    title: Argument ID
+    title: argument ID
     x-kind: label
     description: Give the argument an identifier unique in its repository.
   claims:
-    title: Claims
+    title: claims
     type: array
     default: []
     x-rules:
@@ -28,23 +28,23 @@ properties:
       properties:
         id:
           $ref: '#/$defs/claim-id'
-          title: Claim label
+          title: claim label
           x-kind: label
           description: Give the claim a stable label when another record cites it.
         statement:
-          title: Claim
+          title: claim
           type: string
           minLength: 1
           pattern: '\S'
           x-kind: markdown
           description: State the claim as asserted in the argument.
         conditions:
-          title: Stated conditions
+          title: stated conditions
           type: string
           x-kind: markdown
           description: Record the conditions under which the argument states the claim.
         supports:
-          title: Supports
+          title: supports
           type: array
           description: List the evidence or premises offered for the claim. Each entry describes one route of support.
           x-rules:
@@ -63,15 +63,15 @@ properties:
             properties:
               id:
                 $ref: '#/$defs/support-id'
-                title: Support label
+                title: support label
                 x-kind: label
                 description: Use a stable label beginning with support-. The label must be unique within the argument.
               type:
-                title: Support type
+                title: support type
                 enum: [analytical, numerical, empirical, explanatory]
                 description: Classify the support by the method that produces it.
               evidence:
-                title: Evidence location
+                title: evidence location
                 type: string
                 minLength: 1
                 pattern: '\S'
@@ -81,10 +81,10 @@ properties:
                 $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/target
                 x-target-contract: ['logismos:derivation@1']
                 required: [id, unit]
-                title: Derivation consequence
+                title: derivation consequence
                 description: Cite the consequence of a derivation that supports this claim.
               premises:
-                title: Premises
+                title: premises
                 type: array
                 minItems: 1
                 uniqueItems: true
