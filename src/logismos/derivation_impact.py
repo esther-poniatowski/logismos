@@ -1,6 +1,7 @@
 """Translate recorded derivation dependencies into support routes."""
 
-from collections.abc import Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence
 from typing import NotRequired, TypedDict
 
 from anagraphe_read import Target
@@ -38,6 +39,19 @@ class Producer(Identified):
     warrant: NotRequired[Warrant]
 
 
+class Slot(TypedDict):
+    """A symbol whose availability follows its introduction."""
+
+    symbol: str
+    introduced_by: str
+
+
+class Posit(Identified):
+    """An assumption available in its declared segment and its descendants."""
+
+    within: NotRequired[str]
+
+
 Consequence = TypedDict("Consequence", {"id": str, "from": str})
 
 
@@ -48,7 +62,8 @@ class DerivationRecord(Identified):
     segments: NotRequired[list[Producer]]
     consequences: NotRequired[list[Consequence]]
     objects: NotRequired[list[Identified]]
-    posits: NotRequired[list[Identified]]
+    posits: NotRequired[list[Posit]]
+    slots: NotRequired[list[Slot]]
     interpretations: NotRequired[list[Interpretation]]
 
 
@@ -63,8 +78,9 @@ def derivation_routes(
     A producer depends on its inputs and any interpretation named in its
     warrant. A segment also depends on its member moves and nested segments.
     An object follows from any recorded producer.
-    A declared posit is available as an assumption. Objects with no producer
-    and undeclared inputs stay unresolved.
+    A slot follows its introducing move or posit. A posit is available as an
+    assumption in its scope. Objects with no producer and undeclared inputs
+    stay unresolved.
     """
     routes: Routes = {}
     steps: set[Target] = set()
@@ -104,6 +120,9 @@ def _add_derivation(
         obj["id"]: [] for obj in derivation.get("objects", [])
     }
     segments = derivation.get("segments", [])
+    interpretations = {entry["id"]: entry for entry in derivation.get("interpretations", [])}
+    slots = {entry["symbol"]: entry["introduced_by"] for entry in derivation.get("slots", [])}
+    _check_posit_scopes(derivation, dependency, address, interpretations, slots)
     children: dict[str, list[str]] = {}
     for segment in segments:
         if parent := segment.get("within"):
@@ -112,6 +131,9 @@ def _add_derivation(
         target = unit(producer["id"])
         inputs = [dependency(item) for item in producer["inputs"]]
         if warrant := producer.get("warrant", {}).get("applies_because"):
+            interpretation = interpretations.get(warrant)
+            if interpretation and dependency(interpretation["of"]) == target:
+                raise ValueError(f"{target}: a move's warrant cannot depend on the move itself.")
             inputs.append(unit(warrant))
         inputs.extend(unit(name) for name in producer.get("moves", []))
         inputs.extend(unit(name) for name in children.get(producer["id"], []))
@@ -124,6 +146,8 @@ def _add_derivation(
         put(unit(obj["id"]), tuple(sources[obj["id"]]))
     for posit in derivation.get("posits", []):
         put(unit(posit["id"]), ((),))
+    for slot in derivation.get("slots", []):
+        put(unit(slot["symbol"]), ((unit(slot["introduced_by"]),),))
     for interpretation in derivation.get("interpretations", []):
         inputs = (interpretation["of"], *interpretation.get("grounds", []))
         put(unit(interpretation["id"]), (tuple(map(dependency, inputs)),))
@@ -131,3 +155,65 @@ def _add_derivation(
         target = unit(consequence["id"])
         put(target, ((unit(consequence["from"]),),))
         consequences.add(target)
+
+
+def _check_posit_scopes(
+    derivation: DerivationRecord,
+    dependency: Callable[[Dependency], Target],
+    address: Target,
+    interpretations: Mapping[str, Interpretation],
+    slots: Mapping[str, str],
+) -> None:
+    scopes = {posit["id"]: posit["within"] for posit in derivation.get("posits", []) if "within" in posit}
+    if not scopes:
+        return
+    segments = {segment["id"]: segment for segment in derivation.get("segments", [])}
+    for posit, scope in scopes.items():
+        if scope not in segments:
+            raise ValueError(f"{address}: posit {posit} names unknown segment {scope}.")
+
+    def ancestry(segment: str) -> set[str]:
+        parents = set()
+        while segment in segments:
+            if segment in parents:
+                raise ValueError(f"{address}: segment nesting is cyclic at {segment}.")
+            parents.add(segment)
+            parent = segments[segment].get("within")
+            if parent is None:
+                break
+            segment = parent
+        return parents
+
+    ancestors = {segment: ancestry(segment) for segment in segments}
+    memberships: dict[str, set[str]] = defaultdict(set)
+    for segment in segments.values():
+        for move in segment.get("moves", []):
+            memberships[move].add(segment["id"])
+    for producer in (*derivation.get("moves", []), *segments.values()):
+        ident = producer["id"]
+        enclosing = {ident} if ident in segments else memberships[ident]
+        innermost = enclosing - {
+            parent for child in enclosing for parent in ancestors[child] if parent != child
+        }
+        inputs = list(producer["inputs"])
+        if warrant := producer.get("warrant", {}).get("applies_because"):
+            inputs.append(warrant)
+        seen = set()
+        while inputs:
+            target = dependency(inputs.pop())
+            if target in seen or target.repository != address.repository or target.id != address.id:
+                continue
+            seen.add(target)
+            name = target.unit
+            if name is None:
+                continue
+            scope = scopes.get(name)
+            if scope is not None and (
+                not innermost or any(scope not in ancestors[segment] for segment in innermost)
+            ):
+                raise ValueError(f"{address}#{ident}: posit {name} is used outside segment {scope}.")
+            if name in interpretations:
+                interpretation = interpretations[name]
+                inputs.extend((interpretation["of"], *interpretation.get("grounds", [])))
+            if name in slots:
+                inputs.append(slots[name])

@@ -1,6 +1,6 @@
 $schema: https://json-schema.org/draft/2020-12/schema
 $id: https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml
-title: Logismos derivation contract prototype
+title: Derivation
 description: A proof record with local dependencies and logical targets for external premises.
 type: object
 additionalProperties: false
@@ -11,19 +11,30 @@ properties:
     const: logismos:derivation@1
   id:
     $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/record-id
+    title: derivation id
+    description: Enter an id unique in this repository, such as derivation.study.proof.
   type:
     const: derivation
+    default: derivation
+    readOnly: true
   title:
     type: string
+    description: Give the derivation a short name.
   sought:
     x-identifier: id
+    title: main goal
+    description: State the main result sought when it is useful to record the goal.
     oneOf:
-      - type: 'null'
       - $ref: '#/$defs/sought'
+      - type: 'null'
   subordinate:
+    title: intermediate goals
+    description: Add the intermediate results sought in this derivation.
     type: array
     items: {$ref: '#/$defs/sought'}
   slots:
+    title: symbols
+    description: Declare symbols introduced by the proof and name what introduces each one.
     type: array
     items:
       type: object
@@ -31,12 +42,15 @@ properties:
       required: [symbol, introduced_by]
       x-identifier: symbol
       properties:
-        symbol: {$ref: '#/$defs/unit'}
-        reading: {type: [string, 'null']}
+        symbol: {$ref: '#/$defs/unit', title: symbol, description: Enter the symbol used in the proof.}
+        reading: {type: [string, 'null'], title: meaning, description: Explain what the symbol denotes.}
         introduced_by:
           $ref: '#/$defs/unit'
           x-units: [moves, posits]
+          title: introduced by
+          description: Name the step or assumption that introduces this symbol.
   objects:
+    description: List the mathematical objects consumed or produced. Give each an expression or a meaning.
     type: array
     items:
       type: object
@@ -44,10 +58,10 @@ properties:
       required: [id]
       x-identifier: id
       properties:
-        id: {$ref: '#/$defs/unit'}
-        form: {type: [string, 'null']}
-        expression: {type: [string, 'null']}
-        reading: {type: [string, 'null']}
+        id: {$ref: '#/$defs/unit', title: object label, description: Enter the label used to cite the object.}
+        form: {type: [string, 'null'], title: object form, description: Describe the form of the object if it helps a reader interpret it.}
+        expression: {type: [string, 'null'], description: Enter the mathematical expression.}
+        reading: {type: [string, 'null'], title: meaning, description: Describe the object in words.}
       anyOf:
         - required: [expression]
           properties: {expression: {type: string, minLength: 1}}
@@ -55,24 +69,34 @@ properties:
           properties: {reading: {type: string, minLength: 1}}
   posits:
     type: array
-    description: Trial premises used in the proof.
+    title: assumptions
+    description: List the assumptions used in the proof.
     items:
       type: object
       additionalProperties: false
       required: [id, statement]
       x-identifier: id
       properties:
-        id: {$ref: '#/$defs/unit'}
-        kind: {type: [string, 'null']}
-        statement: {type: string, minLength: 1}
+        id: {$ref: '#/$defs/unit', title: assumption label, description: Enter the label used to cite this assumption.}
+        kind: {type: [string, 'null'], title: assumption type, description: Describe the role of the assumption if useful to the reader.}
+        statement: {type: string, minLength: 1, description: State the assumption.}
+        within:
+          $ref: '#/$defs/unit'
+          x-units: [segments]
+          title: scope
+          description: Limits this assumption to the named segment and its descendants. Omit for a proof-wide assumption.
         origin:
+          title: source of assumption
+          description: Record where the assumption came from.
           type: [object, 'null']
           additionalProperties: false
           required: [kind, ref]
           properties:
-            kind: {type: [string, 'null']}
-            ref: {type: [string, 'null']}
+            kind: {type: [string, 'null'], title: source type, description: Describe the source such as a prior result or a modeling choice.}
+            ref: {type: [string, 'null'], title: source reference, description: Cite the source or passage introducing the assumption.}
   moves:
+    title: proof steps
+    description: Record what each step uses and produces and why it applies.
     type: array
     items:
       type: object
@@ -80,37 +104,46 @@ properties:
       required: [id, kind, inputs, outputs, warrant]
       x-identifier: id
       properties:
-        id: {$ref: '#/$defs/unit'}
-        kind: {type: string, minLength: 1}
+        id: {$ref: '#/$defs/unit', title: step label, description: Enter the label used to cite or challenge the step.}
+        kind: {type: string, minLength: 1, title: operation, description: Name the operation performed by the step.}
         inputs:
           $ref: '#/$defs/inputs'
           x-units: [objects, posits]
+          description: List the objects and premises used together by this step.
         outputs:
           $ref: '#/$defs/units'
           x-units: [objects]
+          description: List the objects this step establishes.
         binds:
           $ref: '#/$defs/units'
           x-units: [slots]
+          title: symbols bound
+          description: Name the symbols bound by this step.
         warrant:
+          title: justification
+          description: Name the basis for using this step and record the conditions it requires.
           type: object
           additionalProperties: false
           required: [source, error]
           properties:
-            source: {type: string, minLength: 1}
-            cites: {type: [string, 'null']}
-            error: {enum: [exact, controlled, uncontrolled, singular]}
-            regime: {type: [string, 'null']}
+            source: {type: string, minLength: 1, title: basis of step, description: Name the basis such as a theorem or an approximation.}
+            cites: {type: [string, 'null'], title: source reference, description: Cite the rule or resource used by the step.}
+            error: {enum: [exact, controlled, uncontrolled, singular], title: error classification, description: Indicate whether the step is exact or uses a controlled or uncontrolled approximation or a singular limit.}
+            regime: {type: [string, 'null'], title: validity regime, description: State the conditions for the error control. Required when the error is controlled.}
             applies_because:
+              title: applicability prerequisite
               oneOf:
                 - type: 'null'
                 - $ref: '#/$defs/unit'
               x-units: [interpretations]
+              description: Cite the interpretation that establishes the prerequisite for this move.
           if:
             properties: {error: {const: controlled}}
           then:
             required: [regime]
             properties: {regime: {type: string, minLength: 1}}
   interpretations:
+    description: Explain what proof elements mean and record the grounds for each interpretation.
     type: array
     items:
       type: object
@@ -118,38 +151,49 @@ properties:
       required: [id, of, kind, reading]
       x-identifier: id
       properties:
-        id: {$ref: '#/$defs/unit'}
+        id: {$ref: '#/$defs/unit', title: interpretation label, description: Enter the label used by a step or result to cite the interpretation.}
         of:
           $ref: '#/$defs/dependency'
           x-units: [objects, moves, segments, consequences]
-        kind: {type: string, minLength: 1}
-        reading: {type: string, minLength: 1}
+          title: interpreted item
+          description: Names the interpreted unit. It must be available before this interpretation can warrant a move.
+        kind: {type: string, minLength: 1, title: interpretation type, description: Describe the kind of interpretation for the reader.}
+        reading: {type: string, minLength: 1, title: interpretation, description: Explain what the item means in the proof.}
         grounds:
           $ref: '#/$defs/inputs'
           x-units: [objects, moves, posits, slots, segments, consequences]
+          description: Lists the additional dependencies that jointly support the interpretation.
   segments:
     type: array
-    description: A group of moves with declared inputs and outputs.
+    description: Group steps when their joint inputs and outputs need to be recorded.
     items:
       type: object
       additionalProperties: false
       required: [id, moves, inputs, outputs]
       x-identifier: id
       properties:
-        id: {$ref: '#/$defs/unit'}
+        id: {$ref: '#/$defs/unit', title: segment label, description: Enter the label used to cite the segment.}
         moves:
           $ref: '#/$defs/units'
           x-units: [moves]
+          title: member steps
+          description: List the steps that belong to this segment.
         inputs:
           $ref: '#/$defs/inputs'
           x-units: [objects, posits]
+          description: List the objects and premises that this group uses together.
         outputs:
           $ref: '#/$defs/units'
           x-units: [objects]
+          description: List the objects that this group establishes.
         within:
           $ref: '#/$defs/unit'
           x-units: [segments]
+          title: parent segment
+          description: Name the enclosing segment if this segment belongs to one.
   consequences:
+    title: derived results
+    description: List the results that arguments can cite from this derivation.
     type: array
     items:
       type: object
@@ -157,28 +201,47 @@ properties:
       required: [id, from]
       x-identifier: id
       properties:
-        id: {$ref: '#/$defs/unit'}
+        id: {$ref: '#/$defs/unit', title: result label, description: Enter the label that another argument can cite.}
         from:
           $ref: '#/$defs/unit'
           x-units: [objects]
+          title: result object
+          description: Name the object that states this result.
         answers:
           $ref: '#/$defs/unit'
           x-units: [sought, subordinate]
+          title: goal answered
+          description: Name the main or intermediate goal that this result answers.
         principle:
           $ref: '#/$defs/unit'
           x-units: [interpretations]
+          title: explanation
+          description: Points to an explanation of the consequence. Record proof prerequisites through the producing moves and their warrants.
 $defs:
   unit:
     $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/unit-id
+    title: label
+    description: Enter the label of the item within this derivation.
   units:
     type: array
     items: {$ref: '#/$defs/unit'}
     uniqueItems: true
   dependency:
+    description: Enter a local label or identify a record and its item.
     oneOf:
-      - $ref: '#/$defs/unit'
       - $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/target
         required: [id, unit]
+        properties:
+          repository:
+            title: repository
+            description: Leave blank if the record is in this repository.
+          id:
+            title: record
+            description: Enter the id of the record that contains the item.
+          unit:
+            title: item
+            description: Enter the item label within the record.
+      - $ref: '#/$defs/unit'
   inputs:
     type: array
     items: {$ref: '#/$defs/dependency'}
@@ -189,7 +252,7 @@ $defs:
     required: [id, statement]
     x-identifier: id
     properties:
-      id: {$ref: '#/$defs/unit'}
-      statement: {type: string, minLength: 1}
-      type: {type: [string, 'null']}
-      condition: {type: [string, 'null']}
+      id: {$ref: '#/$defs/unit', title: goal label, description: Enter a label that results can use to cite this goal.}
+      statement: {type: string, minLength: 1, title: goal statement, description: State the result sought.}
+      type: {type: [string, 'null'], title: goal type, description: Describe the kind of result sought if it helps the reader.}
+      condition: {type: [string, 'null'], title: goal conditions, description: State when the result sought should hold.}

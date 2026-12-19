@@ -51,6 +51,16 @@ def test_argument_shape() -> None:
         **BASE,
         "claims": [{"statement": "P supports C.", "supports": [{"premises": [MEASUREMENT]}]}],
     })
+    validator.validate({**BASE, "claims": [{
+        "statement": "The data support C.",
+        "conditions": [{"statement": "For samples drawn from P.", "reference": MEASUREMENT}],
+        "supports": [{"type": "empirical", "evidence": "Figure 2",
+                      "rationale": "The effect persists after the control."}],
+    }]})
+    validator.validate({**BASE, "claims": [{"statement": "C", "conditions": "For large samples."}]})
+    assert not validator.is_valid({**BASE, "claims": [{
+        "statement": "C", "supports": [{"rationale": "An explanation without a cited basis."}],
+    }]})
 
 
 @pytest.fixture
@@ -165,3 +175,79 @@ def test_support_impact_command(
         main(["support-impact", BASE["id"], "argument.measurement"])
     assert invalid.value.code == 2
     assert "must be written as RECORD#UNIT" in capsys.readouterr().err
+
+
+def test_brief_workspace_ignores_unused_schema_and_unrelated_duplicates(
+    argument_workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (argument_workspace / "schemas/derivation.v1.schema.yml").unlink()
+    records = {
+        "result": {**BASE, "claims": [{"statement": "C.", "supports": [
+            {"id": SIMULATION["unit"], "type": "numerical", "evidence": "Figure 1"},
+        ]}]},
+        "duplicate-a": {**BASE, "id": "argument.unrelated", "claims": []},
+        "duplicate-b": {**BASE, "id": "argument.unrelated", "claims": []},
+    }
+    for name, record in records.items():
+        (argument_workspace / f"{name}.yml").write_text(yaml.safe_dump(record), encoding="utf-8")
+    main(["support-impact", BASE["id"], "argument.result#support-simulation",
+          "--root", str(argument_workspace)])
+    assert "blocked: support-simulation" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as ambiguous:
+        main(["support-impact", "argument.unrelated", "argument.unrelated#support-x",
+              "--root", str(argument_workspace)])
+    assert ambiguous.value.code == 2
+    assert "Duplicate record identifier argument.unrelated" in capsys.readouterr().err
+
+
+def test_cli_reads_a_premise_from_a_selected_repository(
+    argument_workspace: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from anagraphe_read import Blob, MemoryProvider, Outcome, Target, open_repository
+    from logismos import workspace
+
+    commit = "1" * 40
+    remote = "source-lab"
+    path = argument_workspace / "anagraphe.yml"
+    config = yaml.safe_load(path.read_text())
+    config["resolution"] = {"repositories": {remote: {
+        "commit": commit, "remote": "https://example.org/source.git",
+    }}}
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    foreign_config = {
+        "_schema": "anagraphe:configuration@4",
+        "repository": {"id": remote},
+        "targets": {"records": {"registry": "registry.yml"}},
+        "records": {},
+    }
+    manifest = {
+        "_schema": "anagraphe:record-registry@1",
+        "repository": remote,
+        "records": {MEASUREMENT["id"]: {"path": "measurement.yml", "format": "yaml"}},
+        "retired": {},
+    }
+    blobs = {name: Blob(yaml.safe_dump(data).encode()) for name, data in {
+        "anagraphe.yml": foreign_config, ".record-registry.yml": manifest,
+    }.items()}
+    for name in ("registry.yml", "measurement.yml", "schemas/argument.v1.schema.yml",
+                 "schemas/addressing.schema.yml"):
+        blobs[name] = Blob((argument_workspace / name).read_bytes())
+    provider = MemoryProvider({commit: blobs})
+    repository = open_repository(argument_workspace, provider=provider)
+    resolution = repository.resolve(Target(remote, MEASUREMENT["id"]))
+    assert resolution.outcome is Outcome.RECORD, resolution.findings
+    loaded = repository.read(resolution)
+    assert loaded.verified, loaded.findings
+    monkeypatch.setattr(workspace, "open_repository", lambda root, *, config:
+                        open_repository(root, config=config, provider=provider))
+    (argument_workspace / "result.yml").write_text(yaml.safe_dump({
+        **BASE, "claims": [{"statement": "C.", "supports": [
+            {"id": "support-foreign", "premises": [{**MEASUREMENT, "repository": remote}]},
+            {"id": SIMULATION["unit"], "type": "numerical", "evidence": "Figure 1"},
+        ]}],
+    }), encoding="utf-8")
+    main(["support-impact", BASE["id"], "argument.measurement#measured-effect",
+          "--failed-repository", remote, "--root", str(argument_workspace)])
+    output = capsys.readouterr().out
+    assert "blocked: support-foreign" in output
+    assert "still available: support-simulation" in output

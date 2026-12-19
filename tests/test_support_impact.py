@@ -205,3 +205,80 @@ def test_derivation_reference_cannot_name_an_argument_claim(reverse: bool) -> No
     failed = Target("study", "argument.example", "support-failed")
     with pytest.raises(ValueError, match="must cite a consequence"):
         report_support_impact({"study": [{"id": "argument.example", "claims": claims}]}, failed)
+
+
+def test_slot_ground_follows_its_introducing_move() -> None:
+    proof = {
+        "id": "derivation.example",
+        "objects": [{"id": "parameter"}, {"id": "outcome"}],
+        "slots": [{"symbol": "x", "introduced_by": "setup"}],
+        "moves": [
+            {"id": "setup", "inputs": [], "outputs": ["parameter"]},
+            {"id": "derive", "inputs": [], "outputs": ["outcome"],
+             "warrant": {"applies_because": "basis"}},
+        ],
+        "interpretations": [{"id": "basis", "of": "parameter", "grounds": ["x"]}],
+        "consequences": [{"id": "result", "from": "outcome"}],
+    }
+    argument = {"id": "argument.example", "claims": [{"statement": "C", "supports": [
+        {"id": "support-proof", "derivation": {"id": "derivation.example", "unit": "result"}},
+        {"id": "support-data", "type": "empirical", "evidence": "Table 1"},
+    ]}]}
+    (without_data,) = report_support_impact(
+        {"repo": [argument]}, Target("repo", "argument.example", "support-data"),
+        derivations={"repo": [proof]},
+    )
+    assert [entry.target.unit for entry in without_data.available] == ["support-proof"]
+    (without_setup,) = report_support_impact(
+        {"repo": [argument]}, Target("repo", "derivation.example", "setup"),
+        derivations={"repo": [proof]},
+    )
+    assert [entry.target.unit for entry in without_setup.lost] == ["support-proof"]
+
+    proof["moves"][1]["inputs"] = [{"id": "argument.example", "unit": "support-data"}]
+    with pytest.raises(ValueError, match="names a support"):
+        report_support_impact(
+            {"repo": [argument]}, Target("repo", "argument.example", "support-data"),
+            derivations={"repo": [proof]},
+        )
+
+    proof["moves"][1]["inputs"] = []
+    del proof["moves"][1]["warrant"]
+    proof["consequences"][0]["principle"] = "basis"
+    assert report_support_impact(
+        {"repo": [argument]}, Target("repo", "derivation.example", "setup"),
+        derivations={"repo": [proof]},
+    ) == ()
+
+
+def test_sibling_segment_cannot_use_a_scoped_posit() -> None:
+    proof = {
+        "id": "derivation.example",
+        "posits": [{"id": "assumption", "within": "first"}],
+        "segments": [
+            {"id": "first", "inputs": [], "outputs": [], "moves": []},
+            {"id": "second", "inputs": [], "outputs": [], "moves": ["prove"]},
+        ],
+        "moves": [{"id": "prove", "inputs": ["assumption"], "outputs": []}],
+    }
+    with pytest.raises(ValueError, match="assumption.*outside.*first"):
+        report_support_impact(
+            {}, Target("repo", "derivation.example", "prove"), derivations={"repo": [proof]}
+        )
+    proof["segments"][1]["within"] = "first"
+    assert report_support_impact(
+        {}, Target("repo", "derivation.example", "prove"), derivations={"repo": [proof]}
+    ) == ()
+
+
+def test_move_cannot_depend_on_a_warrant_about_itself() -> None:
+    proof = {
+        "id": "derivation.example",
+        "moves": [{"id": "prove", "inputs": [], "outputs": [],
+                   "warrant": {"applies_because": "basis"}}],
+        "interpretations": [{"id": "basis", "of": "prove"}],
+    }
+    with pytest.raises(ValueError, match="prove.*warrant.*itself"):
+        report_support_impact(
+            {}, Target("repo", "derivation.example", "prove"), derivations={"repo": [proof]}
+        )

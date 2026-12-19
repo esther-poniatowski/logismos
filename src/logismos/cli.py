@@ -19,6 +19,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     impact.add_argument("argument", metavar="ARGUMENT", help="ID of the argument record")
     impact.add_argument("failed", metavar="RECORD#UNIT", help="Record and unit IDs of the failed item")
+    impact.add_argument("--failed-repository", help="Repository ID when the failed item is external")
     impact.add_argument("--root", type=Path, default=Path.cwd(), help="Workspace root")
     impact.add_argument("--config", type=Path, help="Anagraphe configuration, relative to the root")
     args = parser.parse_args(argv)
@@ -27,7 +28,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         impact.error("the failed target must be written as RECORD#UNIT")
     try:
         argument = Target.parse({"id": args.argument})
-        failed = Target.parse({"id": record, "unit": unit})
+        failed_address = {"id": record, "unit": unit}
+        if args.failed_repository is not None:
+            failed_address["repository"] = args.failed_repository
+        failed = Target.parse(failed_address)
         config = args.root / args.config if args.config is not None else None
         workspace = load_argument_workspace(args.root, argument, config=config)
         affected = workspace.support_impact(failed)

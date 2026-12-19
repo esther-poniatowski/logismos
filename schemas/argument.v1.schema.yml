@@ -10,11 +10,12 @@ properties:
     const: logismos:argument@1
   id:
     $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/record-id
-    title: argument ID
+    title: argument id
     x-kind: label
-    description: Give the argument an identifier unique in its repository.
+    description: Enter an id unique in this repository, such as argument.study.main.
   claims:
     title: claims
+    description: Add the propositions advanced by this argument.
     type: array
     default: []
     x-rules:
@@ -30,23 +31,41 @@ properties:
           $ref: '#/$defs/claim-id'
           title: claim label
           x-kind: label
-          description: Give the claim a stable label when another record cites it.
+          description: Enter a stable label if another claim, derivation, or finding will cite this claim.
         statement:
           title: claim
           type: string
           minLength: 1
           pattern: '\S'
           x-kind: markdown
-          description: State the claim as asserted in the argument.
+          description: State the proposition advanced by the argument.
         conditions:
-          title: stated conditions
-          type: string
-          x-kind: markdown
-          description: Record the conditions under which the argument states the claim.
+          title: applies when
+          description: Add each condition that limits the claim. Cite a claim if it states the condition. Enter premises under the support that uses them.
+          oneOf:
+            - type: array
+              minItems: 1
+              items:
+                type: object
+                additionalProperties: false
+                required: [statement]
+                properties:
+                  statement:
+                    title: condition
+                    type: string
+                    pattern: '\S'
+                    x-kind: markdown-line
+                    description: State when the claim applies, such as for samples drawn from population P.
+                  reference:
+                    $ref: '#/$defs/claim-target'
+                    title: source of condition
+                    description: Select the claim that states this condition, if available.
+            - type: string
+              x-kind: markdown
         supports:
           title: supports
           type: array
-          description: List the evidence or premises offered for the claim. Each entry describes one route of support.
+          description: Add one entry for each independent route. Within a route, list the premises used together.
           x-rules:
             - check: unique-by
               key: id
@@ -65,24 +84,40 @@ properties:
                 $ref: '#/$defs/support-id'
                 title: support label
                 x-kind: label
-                description: Use a stable label beginning with support-. The label must be unique within the argument.
+                description: Enter a label beginning with support- if a finding will cite this route.
               type:
                 title: support type
                 enum: [analytical, numerical, empirical, explanatory]
-                description: Classify the support by the method that produces it.
+                description: Choose analytical for a derivation, numerical for a computation, empirical for observations or measurements, or explanatory for an account of why the result holds.
               evidence:
-                title: evidence location
+                title: evidence reference
                 type: string
                 minLength: 1
                 pattern: '\S'
                 x-kind: markdown-line
-                description: Cite the figure, table, theorem, simulation, or passage that gives the evidence.
+                description: Point to the source used by this route, such as Figure 3 or Theorem 2.
+              rationale:
+                title: why this supports the claim
+                type: string
+                pattern: '\S'
+                x-kind: markdown
+                description: Explain what the cited evidence, premises, or derived result establishes for this claim.
               derivation:
                 $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/target
                 x-target-contract: ['logismos:derivation@1']
                 required: [id, unit]
-                title: derivation consequence
-                description: Cite the consequence of a derivation that supports this claim.
+                title: derived result
+                description: Select the result established by a recorded derivation. Logismos traces the steps leading to that result when a reviewer flags a step.
+                properties:
+                  repository:
+                    title: repository
+                    description: Leave blank if the derivation is in this repository.
+                  id:
+                    title: derivation
+                    description: Enter the derivation id, such as derivation.study.proof.
+                  unit:
+                    title: result
+                    description: Enter the label of the result in that derivation.
               premises:
                 title: premises
                 type: array
@@ -90,12 +125,24 @@ properties:
                 uniqueItems: true
                 description: Cite the claims used together in this support. Claims may come from other argument records.
                 items:
-                  $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/target
-                  x-target-contract: ['logismos:argument@1']
-                  required: [id, unit]
-                  properties:
-                    unit: {$ref: '#/$defs/claim-id'}
+                  $ref: '#/$defs/claim-target'
 $defs:
+  claim-target:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/target
+    x-target-contract: ['logismos:argument@1']
+    required: [id, unit]
+    description: Select one claim used in this route.
+    properties:
+      repository:
+        title: repository
+        description: Leave blank if the argument is in this repository.
+      id:
+        title: argument
+        description: Enter the argument id, such as argument.study.main.
+      unit:
+        $ref: '#/$defs/claim-id'
+        title: claim
+        description: Enter the claim label inside that argument.
   claim-id:
     $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/unit-id
     not:

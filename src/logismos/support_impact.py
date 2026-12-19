@@ -122,6 +122,16 @@ def report_support_impact(
     if failed.unit is None or failed not in (argument_targets | steps):
         raise ValueError(f"Failed target does not identify a supplied claim, support, or step: {failed}")
     _validate_support_targets(claims, argument_targets, routes.keys() | derivation_records, consequences)
+    support_targets = {
+        support.location.target for claim in claims for support in claim.supports
+        if support.location.target is not None
+    }
+    for step, alternatives in routes.items():
+        if step in steps:
+            for inputs in alternatives:
+                for target in inputs:
+                    if target in support_targets:
+                        raise ValueError(f"{step}: derivation input {target} names a support. Cite its claim.")
     for claim in claims:
         for support in claim.supports:
             if support.location.target is not None:

@@ -12,8 +12,12 @@ dependencies = ["anagraphe-read>=0.14,<1", "jsonschema>=4.23", "PyYAML>=6", "ref
 [project.scripts]
 logismos = "logismos.cli:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+packages = ["logismos", "logismos.schemas"]
+package-dir = {"" = "src", "logismos.schemas" = "schemas"}
+
+[tool.setuptools.package-data]
+"logismos.schemas" = ["*.schema.yml"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
