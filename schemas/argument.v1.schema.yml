@@ -31,7 +31,7 @@ properties:
           $ref: '#/$defs/claim-id'
           title: claim label
           x-kind: label
-          description: Enter a stable label if another claim, derivation, or finding will cite this claim.
+          description: Enter a stable label if another claim, derivation, or finding will cite this claim. Use a label unique among the claims and supports of this argument.
         statement:
           title: claim
           type: string
@@ -81,10 +81,10 @@ properties:
               evidence: [type]
             properties:
               id:
-                $ref: '#/$defs/support-id'
+                $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/unit-id
                 title: support label
                 x-kind: label
-                description: Enter a label beginning with support- if a finding will cite this route.
+                description: Enter a stable label if a finding will cite this route. Use a label unique among the claims and supports of this argument.
               type:
                 title: support type
                 enum: [analytical, numerical, empirical, explanatory]
@@ -146,9 +146,4 @@ $defs:
   claim-id:
     $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/unit-id
     not:
-      anyOf:
-        - const: contribution
-        - pattern: '^support-'
-  support-id:
-    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/unit-id
-    pattern: '^support-[A-Za-z0-9][A-Za-z0-9_-]*$'
+      const: contribution

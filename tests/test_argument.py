@@ -30,7 +30,6 @@ def test_argument_shape() -> None:
     for premise in (
         {"id": "argument.measurement"},
         {"unit": "measured-effect"},
-        SIMULATION,
     ):
         record = {**BASE, "claims": [{"statement": "C", "supports": [{"premises": [premise]}]}]}
         assert not validator.is_valid(record), premise
@@ -58,6 +57,10 @@ def test_argument_shape() -> None:
                       "rationale": "The effect persists after the control."}],
     }]})
     validator.validate({**BASE, "claims": [{"statement": "C", "conditions": "For large samples."}]})
+    validator.validate({**BASE, "claims": [{
+        "id": "support-conclusion", "statement": "C.",
+        "supports": [{"id": "simulation", "type": "numerical", "evidence": "Figure 3"}],
+    }]})
     assert not validator.is_valid({**BASE, "claims": [{
         "statement": "C", "supports": [{"rationale": "An explanation without a cited basis."}],
     }]})
@@ -147,6 +150,49 @@ def test_premise_and_support_targets(argument_workspace: Path) -> None:
         passed = check(record)
         assert passed.returncode == 0, passed.stdout + passed.stderr
 
+
+@pytest.mark.parametrize("role", ["premise", "condition source"])
+def test_argument_reference_resolves_its_claim_kind(
+    argument_workspace: Path, capsys: pytest.CaptureFixture[str], role: str
+) -> None:
+    """A support name and a claim name can have either spelling."""
+    measurement = {**MEASUREMENT, "unit": "support-measured-effect"}
+    misplaced = {"id": MEASUREMENT["id"], "unit": "table-data"}
+    (argument_workspace / "measurement.yml").write_text(yaml.safe_dump({
+        "_schema": CONTRACT, "id": measurement["id"],
+        "claims": [{"id": measurement["unit"], "statement": "P.",
+                    "supports": [{"id": misplaced["unit"], "type": "empirical", "evidence": "Table 1"}]}],
+    }), encoding="utf-8")
+    claim = {"statement": "C.", "supports": [
+        {"id": "simulation", "type": "numerical", "evidence": "Figure 3"},
+    ]}
+    result = {**BASE, "claims": [claim]}
+    path = argument_workspace / "result.yml"
+    command = ["support-impact", BASE["id"], "argument.result#simulation",
+               "--root", str(argument_workspace)]
+
+    def write_reference(target: dict[str, str]) -> None:
+        if role == "premise":
+            claim["supports"][0]["premises"] = [target]
+        else:
+            claim["conditions"] = [{"statement": "When P holds.", "reference": target}]
+        path.write_text(yaml.safe_dump(result), encoding="utf-8")
+
+    write_reference(measurement)
+    main(command)
+    assert "blocked: simulation" in capsys.readouterr().out
+
+    if role == "condition source":
+        main(["support-impact", BASE["id"], "argument.measurement#support-measured-effect",
+              "--root", str(argument_workspace)])
+        assert "No recorded support" in capsys.readouterr().out
+
+    write_reference(misplaced)
+    with pytest.raises(SystemExit) as invalid:
+        main(command)
+    assert invalid.value.code == 2
+    expected = "Premise" if role == "premise" else "Condition source"
+    assert f"{expected} must cite a claim" in capsys.readouterr().err
 
 
 def test_support_impact_command(

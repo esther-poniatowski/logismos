@@ -20,11 +20,19 @@ class SupportRecord(TypedDict, total=False):
     derivation: dict[str, str]
 
 
+class ClaimCondition(TypedDict):
+    """A condition and its optional reference to the claim that states it."""
+
+    statement: str
+    reference: NotRequired[dict[str, str]]
+
+
 class ClaimRecord(TypedDict):
     """Fields used by the report in a schema-valid claim entry."""
 
     id: NotRequired[str]
     statement: str
+    conditions: NotRequired[str | list[ClaimCondition]]
     supports: NotRequired[list[SupportRecord]]
 
 
@@ -33,6 +41,14 @@ class ArgumentRecord(TypedDict):
 
     id: str
     claims: list[ClaimRecord]
+
+
+def condition_references(claim: ClaimRecord) -> tuple[dict[str, str], ...]:
+    """Return cited condition sources without treating them as support premises."""
+    conditions = claim.get("conditions")
+    if not isinstance(conditions, list):
+        return ()
+    return tuple(condition["reference"] for condition in conditions if "reference" in condition)
 
 
 @dataclass(frozen=True)
@@ -73,7 +89,16 @@ class _Claim:
     target: Target | None
     index: int
     statement: str
+    condition_sources: tuple[Target, ...]
     supports: tuple[_Support, ...]
+
+
+class ArgumentUnitKind(Enum):
+    """Kinds of target declared by an argument record."""
+
+    RECORD = "argument"
+    CLAIM = "claim"
+    SUPPORT = "support"
 
 
 class _State(Enum):
@@ -113,24 +138,24 @@ def report_support_impact(
     Raises
     ------
     ValueError
-        If identifiers are ambiguous or the failed target names no supplied unit.
+        If identifiers are ambiguous, a resolved reference names the wrong
+        kind of unit, or the failed target names no supplied unit.
     """
     claims, argument_targets = _collect(arguments)
     routes, steps, consequences, derivation_records = derivation_routes(derivations or {})
-    if argument_targets & (routes.keys() | derivation_records):
+    if argument_targets.keys() & (routes.keys() | derivation_records):
         raise ValueError("Argument and derivation identifiers must have distinct addresses")
-    if failed.unit is None or failed not in (argument_targets | steps):
+    failed_kind = argument_targets.get(failed)
+    if failed_kind not in (ArgumentUnitKind.CLAIM, ArgumentUnitKind.SUPPORT) and failed not in steps:
         raise ValueError(f"Failed target does not identify a supplied claim, support, or step: {failed}")
-    _validate_support_targets(claims, argument_targets, routes.keys() | derivation_records, consequences)
-    support_targets = {
-        support.location.target for claim in claims for support in claim.supports
-        if support.location.target is not None
-    }
+    _validate_argument_references(
+        claims, argument_targets, routes.keys() | derivation_records, consequences
+    )
     for step, alternatives in routes.items():
         if step in steps:
             for inputs in alternatives:
                 for target in inputs:
-                    if target in support_targets:
+                    if argument_targets.get(target) is ArgumentUnitKind.SUPPORT:
                         raise ValueError(f"{step}: derivation input {target} names a support. Cite its claim.")
     for claim in claims:
         for support in claim.supports:
@@ -162,27 +187,31 @@ def report_support_impact(
     return tuple(impacts)
 
 
-def _validate_support_targets(
+def _validate_argument_references(
     claims: Sequence[_Claim],
-    argument_targets: set[Target],
+    argument_targets: Mapping[Target, ArgumentUnitKind],
     derivation_targets: set[Target],
     consequences: set[Target],
 ) -> None:
-    claim_targets = {claim.target for claim in claims if claim.target is not None}
-    argument_records = {target for target in argument_targets if target.unit is None}
     derivation_records = {target for target in derivation_targets if target.unit is None}
+
+    def require_claim(target: Target, role: str) -> None:
+        kind = argument_targets.get(target)
+        if Target(target.repository, target.id) in derivation_records or (
+            kind is not None and kind is not ArgumentUnitKind.CLAIM
+        ):
+            raise ValueError(f"{role} must cite a claim: {target}")
+
     for claim in claims:
+        for source in claim.condition_sources:
+            require_claim(source, "Condition source")
         for support in claim.supports:
             for premise in support.premises:
-                record = Target(premise.repository, premise.id)
-                if record in derivation_records or (
-                    premise in argument_targets and premise not in claim_targets
-                ):
-                    raise ValueError(f"Premise must cite a claim: {premise}")
+                require_claim(premise, "Premise")
             proof = support.derivation
             if proof is not None:
                 record = Target(proof.repository, proof.id)
-                if record in argument_records or (
+                if argument_targets.get(record) is ArgumentUnitKind.RECORD or (
                     proof in derivation_targets and proof not in consequences
                 ):
                     raise ValueError(f"Derivation support must cite a consequence: {proof}")
@@ -190,19 +219,23 @@ def _validate_support_targets(
 
 def _collect(
     arguments: Mapping[str, Sequence[ArgumentRecord]],
-) -> tuple[list[_Claim], set[Target]]:
+) -> tuple[list[_Claim], dict[Target, ArgumentUnitKind]]:
     claims = []
-    units: set[Target] = set()
+    units: dict[Target, ArgumentUnitKind] = {}
     for repository, records in arguments.items():
         for record in records:
             record_id = record["id"]
             address = Target.parse({"repository": repository, "id": record_id})
-            _register(units, address)
+            _register(units, address, ArgumentUnitKind.RECORD)
             for index, claim in enumerate(record["claims"]):
-                target = _unit(address, claim.get("id"), units)
+                target = _unit(address, claim.get("id"), units, ArgumentUnitKind.CLAIM)
+                sources = tuple(
+                    Target.parse(reference).normalized(repository)
+                    for reference in condition_references(claim)
+                )
                 supports = []
                 for position, support in enumerate(claim.get("supports", [])):
-                    support_target = _unit(address, support.get("id"), units)
+                    support_target = _unit(address, support.get("id"), units, ArgumentUnitKind.SUPPORT)
                     premises = tuple(
                         Target.parse(premise).normalized(repository)
                         for premise in support.get("premises", [])
@@ -210,21 +243,25 @@ def _collect(
                     proof = support.get("derivation")
                     derivation = Target.parse(proof).normalized(repository) if proof else None
                     supports.append(_Support(SupportLocation(support_target, position), premises, derivation))
-                claims.append(_Claim(address, target, index, claim["statement"], tuple(supports)))
+                claims.append(
+                    _Claim(address, target, index, claim["statement"], sources, tuple(supports))
+                )
     return claims, units
 
 
-def _register(units: set[Target], target: Target) -> None:
+def _register(units: dict[Target, ArgumentUnitKind], target: Target, kind: ArgumentUnitKind) -> None:
     if target in units:
         raise ValueError(f"Duplicate argument or unit identifier: {target}")
-    units.add(target)
+    units[target] = kind
 
 
-def _unit(address: Target, label: str | None, units: set[Target]) -> Target | None:
+def _unit(
+    address: Target, label: str | None, units: dict[Target, ArgumentUnitKind], kind: ArgumentUnitKind
+) -> Target | None:
     if label is None:
         return None
     target = Target.parse({**address.as_mapping(), "unit": label})
-    _register(units, target)
+    _register(units, target, kind)
     return target
 
 

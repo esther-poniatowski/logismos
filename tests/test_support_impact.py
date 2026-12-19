@@ -5,6 +5,26 @@ from anagraphe_read import Target
 from logismos import report_support_impact
 
 
+@pytest.mark.parametrize("duplicate_kind", ["claim", "support"])
+def test_labels_are_unique_across_claims_and_supports_in_an_argument(
+    duplicate_kind: str,
+) -> None:
+    evidence = {"id": "result", "type": "empirical", "evidence": "Figure 1"}
+    first = {"statement": "A", "supports": [evidence]}
+    second = (
+        {"id": "result", "statement": "B"}
+        if duplicate_kind == "claim"
+        else {"statement": "B", "supports": [evidence]}
+    )
+    one = {"id": "argument.first", "claims": [first]}
+    two = {"id": "argument.second", "claims": [second]}
+    failed = Target("study", "argument.first", "result")
+    (impact,) = report_support_impact({"study": [one, two]}, failed)
+    assert impact.lost[0].target == failed
+    with pytest.raises(ValueError, match="Duplicate argument or unit identifier"):
+        report_support_impact({"study": [{**one, "claims": [first, second]}]}, failed)
+
+
 def test_joint_support_and_independent_routes() -> None:
     failed = Target("study", "argument.premises", "a")
     arguments = {

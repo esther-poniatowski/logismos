@@ -8,12 +8,15 @@ from pathlib import Path
 from typing import Any, cast
 
 import yaml
-from anagraphe_read import ADDRESSING_ID, Outcome, Target, addressing_schema, open_repository
+from anagraphe_read import ADDRESSING_ID, Outcome, Repository, Target, addressing_schema, open_repository
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
 from .derivation_impact import DerivationRecord
-from .support_impact import ArgumentRecord, ClaimImpact, report_support_impact
+from .support_impact import (
+    ArgumentRecord, ArgumentUnitKind, ClaimImpact, _collect, condition_references,
+    report_support_impact,
+)
 
 
 _ARGUMENT = "logismos:argument@1"
@@ -50,14 +53,54 @@ def load_argument_workspace(
     if argument.repository != repository_id or argument.id is None or argument.unit is not None:
         raise ValueError("Select an argument record in the current repository.")
 
+    read = _record_reader(repository)
+    selected = read(argument)
+    if selected is None or selected[0] != _ARGUMENT:
+        raise ValueError(f"Argument {argument.id} is unavailable.")
+    arguments, derivations = _linked_records(
+        argument, read, _validators(repository.root, repository.schema_registry)
+    )
+    return ArgumentWorkspace(argument, arguments, derivations)
+
+
+def open_argument_unit_resolver(
+    root: Path, *, config: Path | None = None
+) -> Callable[[Target], ArgumentUnitKind | None]:
+    """Resolve argument unit kinds without following proof or support dependencies.
+
+    The resolver returns None for a missing unit or a non-argument record.
+    Record and unit ambiguities, and invalid argument records, raise ValueError.
+    """
+    repository = open_repository(root, config=config)
+    read = _record_reader(repository)
+    validator = _validators(repository.root, repository.schema_registry)
+
+    @cache
+    def units(address: Target) -> dict[Target, ArgumentUnitKind]:
+        loaded = read(address)
+        if loaded is None or loaded[0] != _ARGUMENT:
+            return {}
+        record = loaded[1]
+        _validate_record(address, record, validator(_ARGUMENT))
+        assert address.repository is not None
+        _, kinds = _collect({address.repository: [cast(ArgumentRecord, record)]})
+        return kinds
+
+    def resolve(target: Target) -> ArgumentUnitKind | None:
+        target = target.normalized(repository.identity.id)
+        return units(Target(target.repository, target.id)).get(target)
+
+    return resolve
+
+
+def _record_reader(
+    repository: Repository,
+) -> Callable[[Target], tuple[str, Mapping[str, Any]] | None]:
+    repository_id = repository.identity.id
     available: dict[str, list[tuple[str, Mapping[str, Any]]]] = defaultdict(list)
     for record in repository.records():
         if record.contract in (_ARGUMENT, _DERIVATION) and record.identifier and not record.problem:
             available[record.identifier].append((record.contract, record.data))
-    selected = available.get(argument.id, [])
-    if not any(contract == _ARGUMENT for contract, _ in selected):
-        raise ValueError(f"Argument {argument.id} is unavailable.")
-
     def read(address: Target) -> tuple[str, Mapping[str, Any]] | None:
         if address.repository == repository_id:
             matches = available.get(address.id, [])
@@ -74,10 +117,7 @@ def load_argument_workspace(
                 return record.contract, record.data
         return None
 
-    arguments, derivations = _linked_records(
-        argument, read, _validators(repository.root, repository.schema_registry)
-    )
-    return ArgumentWorkspace(argument, arguments, derivations)
+    return read
 
 
 def _linked_records(
@@ -100,18 +140,20 @@ def _linked_records(
             continue
         contract, record = loaded
         assert address.repository is not None
-        error = next(validator(contract).iter_errors(record), None)
-        if error is not None:
-            location = ".".join(map(str, error.absolute_path)) or "record"
-            raise ValueError(f"{address} at {location}: {error.message}")
+        _validate_record(address, record, validator(contract))
         if contract == _ARGUMENT:
-            arguments[address.repository].append(cast(ArgumentRecord, record))
+            argument_record = cast(ArgumentRecord, record)
+            arguments[address.repository].append(argument_record)
             references = [
                 reference
-                for claim in record["claims"] for support in claim.get("supports", [])
+                for claim in argument_record["claims"] for support in claim.get("supports", [])
                 for reference in (*support.get("premises", []), support.get("derivation"))
                 if reference is not None
             ]
+            references.extend(
+                reference for claim in argument_record["claims"]
+                for reference in condition_references(claim)
+            )
         else:
             derivations[address.repository].append(cast(DerivationRecord, record))
             references = [
@@ -129,6 +171,15 @@ def _linked_records(
             if (target := Target.parse(reference)).id is not None
         )
     return arguments, derivations
+
+
+def _validate_record(
+    address: Target, record: Mapping[str, Any], validator: Draft202012Validator
+) -> None:
+    error = next(validator.iter_errors(record), None)
+    if error is not None:
+        location = ".".join(map(str, error.absolute_path)) or "record"
+        raise ValueError(f"{address} at {location}: {error.message}")
 
 
 def _validators(
