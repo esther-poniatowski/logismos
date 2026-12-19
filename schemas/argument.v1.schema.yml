@@ -3,10 +3,16 @@ $id: https://github.com/esther-poniatowski/logismos/schemas/argument.v1.schema.y
 title: Brief argument
 type: object
 additionalProperties: false
-required: [_schema, claims]
+required: [_schema, id, claims]
+x-identifier: id
 properties:
   _schema:
     const: logismos:argument@1
+  id:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/record-id
+    title: Argument ID
+    x-kind: label
+    description: Give the argument an identifier unique in its repository.
   claims:
     title: Claims
     type: array
@@ -18,35 +24,47 @@ properties:
       type: object
       additionalProperties: false
       required: [statement]
+      x-identifier: id
       properties:
         id:
+          $ref: '#/$defs/claim-id'
           title: Claim label
-          type: string
-          minLength: 1
-          not: {const: contribution}
           x-kind: label
-          description: Give the claim a stable label when a finding will cite it.
+          description: Give the claim a stable label when another record cites it.
         statement:
           title: Claim
           type: string
           minLength: 1
           pattern: '\S'
           x-kind: markdown
-          description: State the claim in the authors' terms.
+          description: State the claim as asserted in the argument.
         conditions:
           title: Stated conditions
           type: string
           x-kind: markdown
-          description: Record the conditions given by the authors.
+          description: Record the conditions under which the argument states the claim.
         supports:
           title: Supports
           type: array
-          description: List the evidence offered for the claim.
+          description: List the evidence or premises offered for the claim. Each entry describes one route of support.
+          x-rules:
+            - check: unique-by
+              key: id
           items:
             type: object
             additionalProperties: false
-            required: [type, evidence]
+            x-identifier: id
+            anyOf:
+              - required: [evidence]
+              - required: [premises]
+            dependentRequired:
+              evidence: [type]
             properties:
+              id:
+                $ref: '#/$defs/support-id'
+                title: Support label
+                x-kind: label
+                description: Use a stable label beginning with support-. The label must be unique within the argument.
               type:
                 title: Support type
                 enum: [analytical, numerical, empirical, explanatory]
@@ -58,3 +76,25 @@ properties:
                 pattern: '\S'
                 x-kind: markdown-line
                 description: Cite the figure, table, theorem, simulation, or passage that gives the evidence.
+              premises:
+                title: Premises
+                type: array
+                minItems: 1
+                uniqueItems: true
+                description: Cite the claims used together in this support. Claims may come from other argument records.
+                items:
+                  $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/target
+                  x-target-contract: ['logismos:argument@1']
+                  required: [id, unit]
+                  properties:
+                    unit: {$ref: '#/$defs/claim-id'}
+$defs:
+  claim-id:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/unit-id
+    not:
+      anyOf:
+        - const: contribution
+        - pattern: '^support-'
+  support-id:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/unit-id
+    pattern: '^support-[A-Za-z0-9][A-Za-z0-9_-]*$'
