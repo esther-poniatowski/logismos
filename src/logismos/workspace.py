@@ -96,6 +96,11 @@ def _linked_records(
                 value for section in ("moves", "segments") for step in record.get(section, [])
                 for value in step["inputs"] if isinstance(value, dict)
             ]
+            references.extend(
+                value for interpretation in record.get("interpretations", [])
+                for value in (interpretation["of"], *interpretation.get("grounds", []))
+                if isinstance(value, dict)
+            )
         pending.extend(
             target.id for reference in references
             if (target := Target.parse(reference).normalized(argument.repository)).repository

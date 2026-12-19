@@ -68,10 +68,12 @@ def test_failed_support_does_not_make_an_ungrounded_cycle_available() -> None:
             {"premises": [{"id": "argument.cycle", "unit": "a"}]},
         ]},
     ]}]}
-    (impact,) = report_support_impact(arguments, failed)
+    impact, downstream = report_support_impact(arguments, failed)
     assert impact.lost[0].target == failed
     assert impact.available == ()
     assert impact.unresolved[0].target.unit == "support-via-b"
+    assert downstream.claim == Target("study", "argument.cycle", "b")
+    assert downstream.unresolved[0].index == 0
 
 
 def test_rejects_unknown_failure_and_duplicate_targets() -> None:
@@ -117,3 +119,89 @@ def test_failed_move_reaches_consequence_through_a_segment() -> None:
     # A separate producer of the result keeps the consequence reachable.
     derivation["moves"].append({"id": "separate", "inputs": [], "outputs": ["result"]})
     assert report_support_impact({"study": [argument]}, failed, derivations={"study": [derivation]}) == ()
+
+
+
+def test_downstream_support_becomes_unresolved_when_a_route_is_lost() -> None:
+    arguments = {"study": [{"id": "argument.example", "claims": [
+        {"id": "a", "statement": "A", "supports": [
+            {"id": "support-known", "type": "empirical", "evidence": "Figure 1"},
+            {"premises": [{"id": "argument.missing", "unit": "premise"}]},
+        ]},
+        {"id": "b", "statement": "B", "supports": [
+            {"id": "support-b", "premises": [{"id": "argument.example", "unit": "a"}]},
+        ]},
+        {"id": "unrelated", "statement": "An already unresolved claim", "supports": [
+            {"premises": [{"id": "argument.missing", "unit": "premise"}]},
+        ]},
+    ]}]}
+    failed = Target("study", "argument.example", "support-known")
+    first, downstream = report_support_impact(arguments, failed)
+    assert first.lost[0].target == failed
+    assert downstream.claim == Target("study", "argument.example", "b")
+    assert downstream.lost == downstream.available == ()
+    assert downstream.unresolved[0].target == Target("study", "argument.example", "support-b")
+
+
+def test_failed_warrant_dependency_blocks_the_consequence() -> None:
+    derivation = {
+        "id": "derivation.example",
+        "objects": [{"id": "basis"}, {"id": "result"}],
+        "moves": [
+            {"id": "establish", "inputs": [], "outputs": ["basis"]},
+            {"id": "conclude", "inputs": [], "outputs": ["result"],
+             "warrant": {"source": "argument", "error": "exact", "applies_because": "condition"}},
+        ],
+        "interpretations": [
+            {"id": "condition", "of": "basis", "kind": "structural", "reading": "Prerequisite.",
+             "grounds": ["establish"]},
+        ],
+        "consequences": [{"id": "theorem", "from": "result"}],
+    }
+    argument = {"id": "argument.example", "claims": [
+        {"statement": "C", "supports": [
+            {"id": "support-proof", "derivation": {"id": "derivation.example", "unit": "theorem"}},
+            {"id": "support-data", "type": "empirical", "evidence": "Figure 1"},
+        ]},
+    ]}
+    failed = Target("study", "derivation.example", "establish")
+    (impact,) = report_support_impact(
+        {"study": [argument]}, failed, derivations={"study": [derivation]},
+    )
+    assert impact.lost[0].target == Target("study", "argument.example", "support-proof")
+    assert impact.available[0].target == Target("study", "argument.example", "support-data")
+
+
+def test_premise_must_name_a_claim_rather_than_a_proof_move() -> None:
+    derivation = {"id": "derivation.example", "moves": [
+        {"id": "move", "inputs": [], "outputs": []},
+    ]}
+    argument = {"id": "argument.example", "claims": [
+        {"statement": "C", "supports": [
+            {"id": "support-failed", "type": "empirical", "evidence": "Figure 1"},
+            {"premises": [{"id": "derivation.example", "unit": "move"}]},
+        ]},
+    ]}
+    failed = Target("study", "argument.example", "support-failed")
+    with pytest.raises(ValueError, match="Premise must cite a claim"):
+        report_support_impact(
+            {"study": [argument]}, failed, derivations={"study": [derivation]},
+        )
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_derivation_reference_cannot_name_an_argument_claim(reverse: bool) -> None:
+    claims = [
+        {"id": "c", "statement": "C", "supports": [
+            {"id": "support-failed", "type": "empirical", "evidence": "Figure 1"},
+            {"derivation": {"id": "argument.example", "unit": "d"}},
+        ]},
+        {"id": "d", "statement": "D", "supports": [
+            {"type": "numerical", "evidence": "Figure 2"},
+        ]},
+    ]
+    if reverse:
+        claims.reverse()
+    failed = Target("study", "argument.example", "support-failed")
+    with pytest.raises(ValueError, match="must cite a consequence"):
+        report_support_impact({"study": [{"id": "argument.example", "claims": claims}]}, failed)

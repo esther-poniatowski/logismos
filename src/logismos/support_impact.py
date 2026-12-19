@@ -88,7 +88,7 @@ def report_support_impact(
     *,
     derivations: Mapping[str, Sequence[DerivationRecord]] | None = None,
 ) -> tuple[ClaimImpact, ...]:
-    """Report which recorded routes a rejected claim or support blocks.
+    """Report which recorded routes a rejected claim, support, or step affects.
 
     Parameters
     ----------
@@ -106,7 +106,8 @@ def report_support_impact(
         Affected claims in input order. Each support takes all its premises
         jointly. A bare evidence citation makes a recorded route available.
         Missing claims and circular support without a grounded route stay
-        unresolved. The report evaluates dependencies and leaves the adequacy
+        unresolved. The report includes claims whose routes become unresolved
+        after the failure. It evaluates dependencies and leaves the adequacy
         of the evidence to the evaluator.
 
     Raises
@@ -114,29 +115,34 @@ def report_support_impact(
     ValueError
         If identifiers are ambiguous or the failed target names no supplied unit.
     """
-    claims, units = _collect(arguments)
-    routes, steps, consequences = derivation_routes(derivations or {})
-    if units & routes.keys():
-        raise ValueError("Argument and derivation units must have distinct addresses")
-    if failed not in units and failed not in steps:
+    claims, argument_targets = _collect(arguments)
+    routes, steps, consequences, derivation_records = derivation_routes(derivations or {})
+    if argument_targets & (routes.keys() | derivation_records):
+        raise ValueError("Argument and derivation identifiers must have distinct addresses")
+    if failed.unit is None or failed not in (argument_targets | steps):
         raise ValueError(f"Failed target does not identify a supplied claim, support, or step: {failed}")
+    _validate_support_targets(claims, argument_targets, routes.keys() | derivation_records, consequences)
     for claim in claims:
         for support in claim.supports:
-            if support.derivation in routes and support.derivation not in consequences:
-                raise ValueError(f"Derivation support must cite a consequence: {support.derivation}")
+            if support.location.target is not None:
+                routes[support.location.target] = (support.inputs,)
         if claim.target is not None:
             routes[claim.target] = tuple(
-                (failed,) if support.location.target == failed else support.inputs
+                (support.location.target,) if support.location.target else support.inputs
                 for support in claim.supports
             )
+    baseline = _settle(routes)
     states = _settle(routes, failed)
     impacts = []
     for claim in claims:
-        support_states = {state: [] for state in _State}
+        support_states: dict[_State, list[SupportLocation]] = {state: [] for state in _State}
+        newly_unresolved = False
         for support in claim.supports:
-            state = _support_state(support, states, failed)
+            state = _support_state(support, states)
             support_states[state].append(support.location)
-        if support_states[_State.BLOCKED]:
+            if state is _State.UNRESOLVED and _support_state(support, baseline) is _State.AVAILABLE:
+                newly_unresolved = True
+        if support_states[_State.BLOCKED] or newly_unresolved:
             impacts.append(ClaimImpact(
                 claim.record, claim.target, claim.index, claim.statement,
                 tuple(support_states[_State.BLOCKED]),
@@ -144,6 +150,32 @@ def report_support_impact(
                 tuple(support_states[_State.UNRESOLVED]),
             ))
     return tuple(impacts)
+
+
+def _validate_support_targets(
+    claims: Sequence[_Claim],
+    argument_targets: set[Target],
+    derivation_targets: set[Target],
+    consequences: set[Target],
+) -> None:
+    claim_targets = {claim.target for claim in claims if claim.target is not None}
+    argument_records = {target for target in argument_targets if target.unit is None}
+    derivation_records = {target for target in derivation_targets if target.unit is None}
+    for claim in claims:
+        for support in claim.supports:
+            for premise in support.premises:
+                record = Target(premise.repository, premise.id)
+                if record in derivation_records or (
+                    premise in argument_targets and premise not in claim_targets
+                ):
+                    raise ValueError(f"Premise must cite a claim: {premise}")
+            proof = support.derivation
+            if proof is not None:
+                record = Target(proof.repository, proof.id)
+                if record in argument_records or (
+                    proof in derivation_targets and proof not in consequences
+                ):
+                    raise ValueError(f"Derivation support must cite a consequence: {proof}")
 
 
 def _collect(
@@ -169,7 +201,7 @@ def _collect(
                     derivation = Target.parse(proof).normalized(repository) if proof else None
                     supports.append(_Support(SupportLocation(support_target, position), premises, derivation))
                 claims.append(_Claim(address, target, index, claim["statement"], tuple(supports)))
-    return claims, {target for target in units if target.unit is not None}
+    return claims, units
 
 
 def _register(units: set[Target], target: Target) -> None:
@@ -186,9 +218,10 @@ def _unit(address: Target, label: str | None, units: set[Target]) -> Target | No
     return target
 
 
-def _support_state(support: _Support, states: Mapping[Target, _State], failed: Target) -> _State:
-    inputs = (failed,) if support.location.target == failed else support.inputs
-    return _route_state(inputs, states)
+def _support_state(support: _Support, states: Mapping[Target, _State]) -> _State:
+    if support.location.target is not None:
+        return states.get(support.location.target, _State.UNRESOLVED)
+    return _route_state(support.inputs, states)
 
 
 def _route_state(inputs: tuple[Target, ...], states: Mapping[Target, _State]) -> _State:
@@ -200,9 +233,9 @@ def _route_state(inputs: tuple[Target, ...], states: Mapping[Target, _State]) ->
     return _State.AVAILABLE
 
 
-def _settle(routes: Routes, failed: Target) -> dict[Target, _State]:
+def _settle(routes: Routes, failed: Target | None = None) -> dict[Target, _State]:
     # Start unresolved so an ungrounded cycle cannot establish its own premises.
-    states = {failed: _State.BLOCKED}
+    states: dict[Target, _State] = {} if failed is None else {failed: _State.BLOCKED}
     while True:
         settled = {}
         for target, alternatives in routes.items():

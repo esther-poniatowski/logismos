@@ -12,13 +12,30 @@ class Identified(TypedDict):
     id: str
 
 
+Dependency = str | dict[str, str]
+
+
+class Warrant(TypedDict, total=False):
+    """The recorded conditions that license a move."""
+
+    applies_because: str | None
+
+
+class Interpretation(Identified):
+    """The unit interpreted and the grounds the interpretation uses."""
+
+    of: Dependency
+    grounds: NotRequired[list[Dependency]]
+
+
 class Producer(Identified):
     """A move or segment that takes inputs and yields objects."""
 
-    inputs: list[str | dict[str, str]]
+    inputs: list[Dependency]
     outputs: list[str]
     moves: NotRequired[list[str]]
     within: NotRequired[str]
+    warrant: NotRequired[Warrant]
 
 
 Consequence = TypedDict("Consequence", {"id": str, "from": str})
@@ -32,6 +49,7 @@ class DerivationRecord(Identified):
     consequences: NotRequired[list[Consequence]]
     objects: NotRequired[list[Identified]]
     posits: NotRequired[list[Identified]]
+    interpretations: NotRequired[list[Interpretation]]
 
 
 Routes = dict[Target, tuple[tuple[Target, ...], ...]]
@@ -39,11 +57,12 @@ Routes = dict[Target, tuple[tuple[Target, ...], ...]]
 
 def derivation_routes(
     derivations: Mapping[str, Sequence[DerivationRecord]],
-) -> tuple[Routes, set[Target], set[Target]]:
+) -> tuple[Routes, set[Target], set[Target], set[Target]]:
     """Return producer, object and consequence routes and the typed target sets.
 
-    A producer depends on all its inputs. A segment also depends on its member
-    moves and nested segments. An object follows from any recorded producer.
+    A producer depends on its inputs and any interpretation named in its
+    warrant. A segment also depends on its member moves and nested segments.
+    An object follows from any recorded producer.
     A declared posit is available as an assumption. Objects with no producer
     and undeclared inputs stay unresolved.
     """
@@ -58,7 +77,7 @@ def derivation_routes(
                 raise ValueError(f"Duplicate derivation identifier: {address}")
             records.add(address)
             _add_derivation(address, derivation, routes, steps, consequences)
-    return routes, steps, consequences
+    return routes, steps, consequences, records
 
 
 def _add_derivation(
@@ -70,6 +89,11 @@ def _add_derivation(
 ) -> None:
     def unit(name: str) -> Target:
         return Target(address.repository, address.id, name)
+
+    def dependency(item: Dependency) -> Target:
+        if isinstance(item, str):
+            return unit(item)
+        return Target.parse(item).normalized(address.repository)
 
     def put(target: Target, alternatives: tuple[tuple[Target, ...], ...]) -> None:
         if target in routes:
@@ -86,10 +110,9 @@ def _add_derivation(
             children.setdefault(parent, []).append(segment["id"])
     for producer in (*derivation.get("moves", []), *segments):
         target = unit(producer["id"])
-        inputs = [
-            unit(item) if isinstance(item, str) else Target.parse(item).normalized(address.repository)
-            for item in producer["inputs"]
-        ]
+        inputs = [dependency(item) for item in producer["inputs"]]
+        if warrant := producer.get("warrant", {}).get("applies_because"):
+            inputs.append(unit(warrant))
         inputs.extend(unit(name) for name in producer.get("moves", []))
         inputs.extend(unit(name) for name in children.get(producer["id"], []))
         put(target, (tuple(inputs),))
@@ -101,6 +124,9 @@ def _add_derivation(
         put(unit(obj["id"]), tuple(sources[obj["id"]]))
     for posit in derivation.get("posits", []):
         put(unit(posit["id"]), ((),))
+    for interpretation in derivation.get("interpretations", []):
+        inputs = (interpretation["of"], *interpretation.get("grounds", []))
+        put(unit(interpretation["id"]), (tuple(map(dependency, inputs)),))
     for consequence in derivation.get("consequences", []):
         target = unit(consequence["id"])
         put(target, ((unit(consequence["from"]),),))
