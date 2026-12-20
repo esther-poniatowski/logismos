@@ -13,10 +13,10 @@ properties:
     title: source
     x-kind: markdown-line
     pattern: '\S'
-    description: Give the document and location where the reader can find this observation, if known.
+    description: Name the source and give the figure, table, or passage when available.
   observation:
     type: [string, 'null']
     title: observation
     x-kind: markdown
     pattern: '\S'
-    description: State what this source shows. A source alone is enough for a brief citation.
+    description: Describe what was observed, measured, or computed.

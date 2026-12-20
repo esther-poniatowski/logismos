@@ -29,18 +29,18 @@ properties:
           title: statement
           x-kind: markdown
           pattern: '\S'
-          description: State the proposition advanced by the argument.
+          description: State what the claim asserts.
         scope:
           type: string
           title: scope
           x-kind: markdown-line
           pattern: '\S'
-          description: State the population, time period, or other limit that belongs to the claim itself.
+          description: State any limit on the claim, such as the population or time period it covers.
         supports:
           type: array
           title: supports
           default: []
-          description: Add a separate route for each alternative. Leave this list empty if the claim has no recorded support yet.
+          description: Add one entry for each reason to accept the claim. If a reason depends on several inputs, put them in the same entry. Leave the list empty if the claim has no recorded support yet.
           x-rules:
             - {check: unique-by, key: id}
           items:
@@ -58,8 +58,8 @@ properties:
               id: {$ref: '#/$defs/label'}
               inputs:
                 type: array
-                title: inputs used together
-                description: Add each input this route uses. Leave the list empty when recording a justification whose inputs are still open.
+                title: inputs
+                description: Add each source, observation, premise, or result this support relies on. If the inputs are still unknown, enter a justification and leave this list empty.
                 default: []
                 items:
                   title: input
@@ -71,8 +71,8 @@ properties:
                       properties:
                         citation:
                           $ref: https://github.com/esther-poniatowski/logismos/schemas/observation.v1.schema.yml
-                          title: citation
-                    - title: reused evidence
+                          title: source and observation
+                    - title: recorded observation
                       type: object
                       additionalProperties: false
                       required: [evidence]
@@ -82,6 +82,9 @@ properties:
                           x-target-contract: ['logismos:evidence@1']
                           x-target-link-label: Open observation
                           title: observation
+                          properties:
+                            id: {title: evidence record}
+                            unit: {title: observation label}
                     - title: premise
                       type: object
                       additionalProperties: false
@@ -92,6 +95,9 @@ properties:
                           x-target-contract: ['logismos:argument@1']
                           x-target-link-label: Open premise
                           title: premise
+                          properties:
+                            id: {title: argument}
+                            unit: {title: claim label}
                     - title: recorded result
                       type: object
                       additionalProperties: false
@@ -102,6 +108,9 @@ properties:
                           x-target-contract: ['logismos:derivation@1']
                           x-target-link-label: Open result
                           title: recorded result
+                          properties:
+                            id: {title: derivation}
+                            unit: {title: result label}
               justification:
                 type: [string, 'null']
                 title: justification
@@ -113,11 +122,11 @@ properties:
                 title: applies when
                 x-kind: markdown-line
                 pattern: '\S'
-                description: State a condition on the use of this route.
+                description: State the conditions this support requires, such as the range where an approximation holds.
               type:
                 title: type
                 enum: [analytical, numerical, empirical, explanatory]
-                description: Identify the kind of support used by this route.
+                description: Choose the kind of support this entry provides.
 $defs:
   label:
     $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/unit-id
