@@ -78,7 +78,7 @@ ReferenceRole = Literal["premise", "evidence", "result"]
 
 
 def support_references(support: SupportRecord) -> Iterator[tuple[ReferenceRole, dict[str, str]]]:
-    """Read dependencies from either published argument contract."""
+    """Read the typed dependencies of a support."""
     for premise in support.get("premises", []):
         yield "premise", premise
     if "derivation" in support:
@@ -118,6 +118,7 @@ class ClaimImpact:
 class _Support:
     location: SupportLocation
     references: tuple[tuple[ReferenceRole, Target], ...]
+    incomplete: bool
 
     @property
     def inputs(self) -> tuple[Target, ...]:
@@ -211,11 +212,11 @@ def report_support_impact(
     for claim in claims:
         for support in claim.supports:
             if support.location.target is not None:
-                routes[support.location.target] = (support.inputs,)
+                routes[support.location.target] = () if support.incomplete else (support.inputs,)
         if claim.target is not None:
             routes[claim.target] = tuple(
                 (support.location.target,) if support.location.target else support.inputs
-                for support in claim.supports
+                for support in claim.supports if not support.incomplete or support.location.target
             )
     baseline = _settle(routes)
     states = _settle(routes, failed)
@@ -317,7 +318,7 @@ def _collect(
                         for role, value in support_references(support)
                     )
                     location = SupportLocation(support_target, position, support.get("applies_when"))
-                    supports.append(_Support(location, references))
+                    supports.append(_Support(location, references, support.get("inputs") == []))
                 claims.append(
                     _Claim(address, target, index, claim["statement"], sources, tuple(supports))
                 )
@@ -343,6 +344,8 @@ def _unit(
 def _support_state(support: _Support, states: Mapping[Target, _State]) -> _State:
     if support.location.target is not None:
         return states.get(support.location.target, _State.UNRESOLVED)
+    if support.incomplete:
+        return _State.UNRESOLVED
     return _route_state(support.inputs, states)
 
 

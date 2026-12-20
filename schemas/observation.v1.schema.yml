@@ -2,14 +2,18 @@ $schema: https://json-schema.org/draft/2020-12/schema
 $id: https://github.com/esther-poniatowski/logismos/schemas/observation.v1.schema.yml
 type: object
 additionalProperties: false
-required: [source]
+anyOf:
+  - required: [source]
+  - required: [observation]
+    properties:
+      observation: {type: string}
 properties:
   source:
     type: string
     title: source
     x-kind: markdown-line
     pattern: '\S'
-    description: Give the document and location where the reader can find this observation.
+    description: Give the document and location where the reader can find this observation, if known.
   observation:
     type: [string, 'null']
     title: observation

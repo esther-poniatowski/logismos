@@ -27,45 +27,22 @@ def test_argument_shape() -> None:
     schema = yaml.safe_load((ROOT / "schemas/argument.v1.schema.yml").read_text())
     Draft202012Validator.check_schema(schema)
     registry = Registry().with_resource(ADDRESSING_ID, Resource.from_contents(addressing_schema()))
+    observation = yaml.safe_load((ROOT / "schemas/observation.v1.schema.yml").read_text())
+    registry = registry.with_resource(observation["$id"], Resource.from_contents(observation))
     validator = Draft202012Validator(schema, registry=registry)
 
-    for premise in (
-        {"id": "argument.measurement"},
-        {"unit": "measured-effect"},
-    ):
-        record = {**BASE, "claims": [{"statement": "C", "supports": [{"premises": [premise]}]}]}
-        assert not validator.is_valid(record), premise
+    def accepts(support: dict) -> bool:
+        return validator.is_valid({**BASE, "claims": [{"statement": "C", "supports": [support]}]})
 
-    assert not validator.is_valid({"_schema": CONTRACT, "claims": []})
-    assert not validator.is_valid({
-        **BASE, "claims": [{"statement": "C", "supports": [{"evidence": "Figure 3"}]}],
-    })
-    validator.validate({**BASE, "claims": [{"statement": "The data support C."}]})
-    validator.validate({
-        **BASE,
-        "claims": [{
-            "statement": "The data support C.",
-            "supports": [{"type": "empirical", "evidence": "Figure 2"}],
-        }],
-    })
-    validator.validate({
-        **BASE,
-        "claims": [{"statement": "P supports C.", "supports": [{"premises": [MEASUREMENT]}]}],
-    })
-    validator.validate({**BASE, "claims": [{
-        "statement": "The data support C.",
-        "conditions": [{"statement": "For samples drawn from P.", "reference": MEASUREMENT}],
-        "supports": [{"type": "empirical", "evidence": "Figure 2",
-                      "rationale": "The effect persists after the control."}],
-    }]})
-    validator.validate({**BASE, "claims": [{"statement": "C", "conditions": "For large samples."}]})
-    validator.validate({**BASE, "claims": [{
-        "id": "support-conclusion", "statement": "C.",
-        "supports": [{"id": "simulation", "type": "numerical", "evidence": "Figure 3"}],
-    }]})
-    assert not validator.is_valid({**BASE, "claims": [{
-        "statement": "C", "supports": [{"rationale": "An explanation without a cited basis."}],
-    }]})
+    for premise in ({"id": "argument.measurement"}, {"unit": "measured-effect"}):
+        assert not accepts({"inputs": [{"premise": premise}]})
+    assert not accepts({"inputs": [{"citation": {}}]})
+    assert not accepts({"inputs": [{"citation": {"source": " "}}]})
+    assert not accepts({"inputs": []})
+    assert accepts({"inputs": [], "justification": "A counterexample."})
+    assert accepts({"inputs": [{"citation": {"source": "Figure 2"}}]})
+    assert accepts({"inputs": [{"citation": {"observation": "The signal dissociates."}}]})
+    assert accepts({"inputs": [{"premise": MEASUREMENT}]})
 
 
 @pytest.fixture
@@ -82,6 +59,8 @@ def argument_workspace(tmp_path: Path) -> Path:
         (tmp_path / path).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
     write("schemas/addressing.schema.yml", addressing_schema())
+    observation = yaml.safe_load((ROOT / "schemas/observation.v1.schema.yml").read_text())
+    write("schemas/observation.v1.schema.yml", observation)
     write("schemas/review.schema.yml", {
         "type": "object",
         "properties": {
@@ -100,7 +79,10 @@ def argument_workspace(tmp_path: Path) -> Path:
             "test:review@1": "schemas/review.schema.yml",
         },
         "exports": [],
-        "resources": {ADDRESSING_ID: "schemas/addressing.schema.yml"},
+        "resources": {
+            ADDRESSING_ID: "schemas/addressing.schema.yml",
+            observation["$id"]: "schemas/observation.v1.schema.yml",
+        },
     })
     write("anagraphe.yml", {
         "_schema": "anagraphe:configuration@4",
@@ -110,7 +92,7 @@ def argument_workspace(tmp_path: Path) -> Path:
     write("measurement.yml", {
         "_schema": CONTRACT,
         "id": MEASUREMENT["id"],
-        "claims": [{"id": MEASUREMENT["unit"], "statement": "A measurement shows effect P."}],
+        "claims": [{"id": MEASUREMENT["unit"], "statement": "A measurement shows effect P.", "supports": []}],
     })
     write("review.yml", {"_schema": "test:review@1", "target": SIMULATION})
     return tmp_path
@@ -124,8 +106,8 @@ def test_premise_and_support_targets(argument_workspace: Path) -> None:
             "id": "conclusion",
             "statement": "Effect C follows.",
             "supports": [
-                {"premises": [MEASUREMENT]},
-                {"id": SIMULATION["unit"], "type": "numerical", "evidence": "Figure 3"},
+                {"inputs": [{"premise": MEASUREMENT}]},
+                {"id": SIMULATION["unit"], "type": "numerical", "inputs": [{"citation": {"source": "Figure 3"}}]},
             ],
         }],
     }
@@ -140,8 +122,8 @@ def test_premise_and_support_targets(argument_workspace: Path) -> None:
         )
 
     broken = deepcopy(result)
-    broken["claims"][0]["supports"][0]["premises"] = [
-        {"id": MEASUREMENT["id"], "unit": "missing-claim"}
+    broken["claims"][0]["supports"][0]["inputs"] = [
+        {"premise": {"id": MEASUREMENT["id"], "unit": "missing-claim"}}
     ]
     failed = check(broken)
     assert failed.returncode != 0 and "missing-claim" in failed.stdout + failed.stderr, failed
@@ -153,9 +135,8 @@ def test_premise_and_support_targets(argument_workspace: Path) -> None:
         assert passed.returncode == 0, passed.stdout + passed.stderr
 
 
-@pytest.mark.parametrize("role", ["premise", "condition source"])
 def test_argument_reference_resolves_its_claim_kind(
-    argument_workspace: Path, capsys: pytest.CaptureFixture[str], role: str
+    argument_workspace: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A support name and a claim name can have either spelling."""
     measurement = {**MEASUREMENT, "unit": "support-measured-effect"}
@@ -163,10 +144,10 @@ def test_argument_reference_resolves_its_claim_kind(
     (argument_workspace / "measurement.yml").write_text(yaml.safe_dump({
         "_schema": CONTRACT, "id": measurement["id"],
         "claims": [{"id": measurement["unit"], "statement": "P.",
-                    "supports": [{"id": misplaced["unit"], "type": "empirical", "evidence": "Table 1"}]}],
+                    "supports": [{"id": misplaced["unit"], "type": "empirical", "inputs": [{"citation": {"source": "Table 1"}}]}]}],
     }), encoding="utf-8")
     claim = {"statement": "C.", "supports": [
-        {"id": "simulation", "type": "numerical", "evidence": "Figure 3"},
+        {"id": "simulation", "type": "numerical", "inputs": [{"citation": {"source": "Figure 3"}}]},
     ]}
     result = {**BASE, "claims": [claim]}
     path = argument_workspace / "result.yml"
@@ -174,27 +155,18 @@ def test_argument_reference_resolves_its_claim_kind(
                "--root", str(argument_workspace)]
 
     def write_reference(target: dict[str, str]) -> None:
-        if role == "premise":
-            claim["supports"][0]["premises"] = [target]
-        else:
-            claim["conditions"] = [{"statement": "When P holds.", "reference": target}]
+        claim["supports"][0]["inputs"] = [{"premise": target}]
         path.write_text(yaml.safe_dump(result), encoding="utf-8")
 
     write_reference(measurement)
     main(command)
     assert "blocked: simulation" in capsys.readouterr().out
 
-    if role == "condition source":
-        main(["support-impact", BASE["id"], "argument.measurement#support-measured-effect",
-              "--root", str(argument_workspace)])
-        assert "No recorded support" in capsys.readouterr().out
-
     write_reference(misplaced)
     with pytest.raises(SystemExit) as invalid:
         main(command)
     assert invalid.value.code == 2
-    expected = "Premise" if role == "premise" else "Condition source"
-    assert f"{expected} must cite a claim" in capsys.readouterr().err
+    assert "Premise must cite a claim" in capsys.readouterr().err
 
 
 def test_support_impact_command(
@@ -207,8 +179,8 @@ def test_support_impact_command(
             "id": "conclusion",
             "statement": "Effect C follows.",
             "supports": [
-                {"id": "support-measurement", "premises": [MEASUREMENT]},
-                {"id": "support-simulation", "type": "numerical", "evidence": "Figure 3"},
+                {"id": "support-measurement", "inputs": [{"premise": MEASUREMENT}]},
+                {"id": "support-simulation", "type": "numerical", "inputs": [{"citation": {"source": "Figure 3"}}]},
             ],
         }],
     }
@@ -231,7 +203,7 @@ def test_brief_workspace_ignores_unused_schema_and_unrelated_duplicates(
     (argument_workspace / "schemas/derivation.v1.schema.yml").unlink()
     records = {
         "result": {**BASE, "claims": [{"statement": "C.", "supports": [
-            {"id": SIMULATION["unit"], "type": "numerical", "evidence": "Figure 1"},
+            {"id": SIMULATION["unit"], "type": "numerical", "inputs": [{"citation": {"source": "Figure 1"}}]},
         ]}]},
         "duplicate-a": {**BASE, "id": "argument.unrelated", "claims": []},
         "duplicate-b": {**BASE, "id": "argument.unrelated", "claims": []},
@@ -278,7 +250,7 @@ def test_cli_reads_a_premise_from_a_selected_repository(
         "anagraphe.yml": foreign_config, ".record-registry.yml": manifest,
     }.items()}
     for name in ("registry.yml", "measurement.yml", "schemas/argument.v1.schema.yml",
-                 "schemas/addressing.schema.yml"):
+                 "schemas/addressing.schema.yml", "schemas/observation.v1.schema.yml"):
         blobs[name] = Blob((argument_workspace / name).read_bytes())
     provider = MemoryProvider({commit: blobs})
     repository = open_repository(argument_workspace, provider=provider)
@@ -290,8 +262,8 @@ def test_cli_reads_a_premise_from_a_selected_repository(
                         open_repository(root, config=config, provider=provider))
     (argument_workspace / "result.yml").write_text(yaml.safe_dump({
         **BASE, "claims": [{"statement": "C.", "supports": [
-            {"id": "support-foreign", "premises": [{**MEASUREMENT, "repository": remote}]},
-            {"id": SIMULATION["unit"], "type": "numerical", "evidence": "Figure 1"},
+            {"id": "support-foreign", "inputs": [{"premise": {**MEASUREMENT, "repository": remote}}]},
+            {"id": SIMULATION["unit"], "type": "numerical", "inputs": [{"citation": {"source": "Figure 1"}}]},
         ]}],
     }), encoding="utf-8")
     main(["support-impact", BASE["id"], "argument.measurement#measured-effect",
@@ -301,7 +273,7 @@ def test_cli_reads_a_premise_from_a_selected_repository(
     assert "still available: support-simulation" in output
 
 
-def test_argument_v2_reuses_evidence_and_derivation_results(argument_workspace: Path) -> None:
+def test_argument_reuses_evidence_and_derivation_results(argument_workspace: Path) -> None:
     root = argument_workspace
 
     def write(path: str, data: object) -> None:
@@ -310,7 +282,6 @@ def test_argument_v2_reuses_evidence_and_derivation_results(argument_workspace: 
     registry_path = root / "registry.yml"
     registry = yaml.safe_load(registry_path.read_text(encoding="utf-8"))
     for contract, filename in (
-        ("logismos:argument@2", "argument.v2.schema.yml"),
         ("logismos:evidence@1", "evidence.v1.schema.yml"),
         (None, "observation.v1.schema.yml"),
     ):
@@ -340,7 +311,7 @@ def test_argument_v2_reuses_evidence_and_derivation_results(argument_workspace: 
         "consequences": [{"id": "result", "from": "outcome"}],
     })
     argument = {
-        "_schema": "logismos:argument@2", "id": argument_id,
+        "_schema": "logismos:argument@1", "id": argument_id,
         "claims": [
             {"id": "C", "statement": "Sampling occurred.", "supports": [
                 {"id": "joint", "applies_when": "R", "inputs": [
@@ -350,6 +321,7 @@ def test_argument_v2_reuses_evidence_and_derivation_results(argument_workspace: 
                     {"evidence": observation},
                     {"citation": {"source": "Table 2", "observation": "Calibration passed."}},
                 ]},
+                {"id": "draft", "inputs": [], "justification": "An argument still to reconstruct."},
             ]},
             {"id": "D", "statement": "A timestamp was logged.", "supports": [
                 {"id": "timestamp", "inputs": [{"evidence": observation}]},
@@ -362,7 +334,7 @@ def test_argument_v2_reuses_evidence_and_derivation_results(argument_workspace: 
             ],
         ],
     }
-    write("argument-v2.yml", argument)
+    write("argument.yml", argument)
 
     workspace = load_argument_workspace(root, Target(id=argument_id))
     kind = open_argument_unit_resolver(root)
@@ -376,6 +348,7 @@ def test_argument_v2_reuses_evidence_and_derivation_results(argument_workspace: 
         ]
         assert [route.target.unit for route in impact.available] == ["measurement"]
         assert impact.available[0].applies_when is None
+        assert [route.target.unit for route in impact.unresolved] == ["draft"]
 
     measured, timestamp = workspace.support_impact(Target.parse(observation))
     assert [route.target.unit for route in measured.lost] == ["measurement"]
@@ -385,6 +358,6 @@ def test_argument_v2_reuses_evidence_and_derivation_results(argument_workspace: 
     argument["claims"][0]["supports"][0]["inputs"][2]["result"] = {
         **consequence, "unit": "step",
     }
-    write("argument-v2.yml", argument)
+    write("argument.yml", argument)
     with pytest.raises(ValueError, match="must cite a consequence"):
         load_argument_workspace(root, Target(id=argument_id)).support_impact(Target.parse(premise_b))

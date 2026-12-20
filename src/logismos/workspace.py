@@ -19,10 +19,10 @@ from .support_impact import (
 )
 
 
-_ARGUMENTS = ("logismos:argument@1", "logismos:argument@2")
+_ARGUMENT = "logismos:argument@1"
 _DERIVATION = "logismos:derivation@1"
 _EVIDENCE = "logismos:evidence@1"
-_CONTRACTS = (*_ARGUMENTS, _DERIVATION, _EVIDENCE)
+_CONTRACTS = (_ARGUMENT, _DERIVATION, _EVIDENCE)
 _OBSERVATION_SCHEMA = "https://github.com/esther-poniatowski/logismos/schemas/observation.v1.schema.yml"
 
 
@@ -60,7 +60,7 @@ def load_argument_workspace(
 
     read = _record_reader(repository)
     selected = read(argument)
-    if selected is None or selected[0] not in _ARGUMENTS:
+    if selected is None or selected[0] != _ARGUMENT:
         raise ValueError(f"Argument {argument.id} is unavailable.")
     arguments, derivations, evidence = _linked_records(
         argument, read, _validators(repository.root, repository.schema_registry)
@@ -83,7 +83,7 @@ def open_argument_unit_resolver(
     @cache
     def units(address: Target) -> dict[Target, ArgumentUnitKind]:
         loaded = read(address)
-        if loaded is None or loaded[0] not in _ARGUMENTS:
+        if loaded is None or loaded[0] != _ARGUMENT:
             return {}
         record = loaded[1]
         _validate_record(address, record, validator(loaded[0]))
@@ -149,7 +149,7 @@ def _linked_records(
         contract, record = loaded
         assert address.repository is not None
         _validate_record(address, record, validator(contract))
-        if contract in _ARGUMENTS:
+        if contract == _ARGUMENT:
             argument_record = cast(ArgumentRecord, record)
             arguments[address.repository].append(argument_record)
             references = [
@@ -209,7 +209,7 @@ def _validators(
         try:
             schema = yaml.safe_load((root / index[contract]).read_text(encoding="utf-8"))
             registry_resources = resources
-            if contract in (_ARGUMENTS[1], _EVIDENCE):
+            if contract in (_ARGUMENT, _EVIDENCE):
                 observation = root / registry["resources"][_OBSERVATION_SCHEMA]
                 registry_resources = resources.with_resource(
                     _OBSERVATION_SCHEMA, Resource.from_contents(yaml.safe_load(observation.read_text()))
