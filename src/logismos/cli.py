@@ -50,6 +50,7 @@ def main(argv: Sequence[str] | None = None) -> None:
 
 def _locations(locations: tuple[SupportLocation, ...]) -> str:
     return ", ".join(
-        location.target.unit if location.target else f"support {location.index + 1}"
+        (location.target.unit if location.target else f"support {location.index + 1}")
+        + (f" (applies when {location.applies_when})" if location.applies_when else "")
         for location in locations
     ) or "none recorded"

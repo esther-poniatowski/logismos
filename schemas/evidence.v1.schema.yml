@@ -1,0 +1,33 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: https://github.com/esther-poniatowski/logismos/schemas/evidence.v1.schema.yml
+title: Reusable evidence
+type: object
+x-identifier: id
+additionalProperties: false
+required: [_schema, id, observations]
+properties:
+  _schema: {const: logismos:evidence@1}
+  id:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/record-id
+    title: label
+  observations:
+    title: observations
+    type: array
+    minItems: 1
+    x-rules:
+      - {check: unique-by, key: id}
+    items:
+      type: object
+      x-identifier: id
+      additionalProperties: false
+      required: [id, citation]
+      properties:
+        id:
+          $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/unit-id
+          title: label
+        citation:
+          $ref: https://github.com/esther-poniatowski/logismos/schemas/observation.v1.schema.yml
+          title: citation
+          required: [source, observation]
+          properties:
+            observation: {type: string}

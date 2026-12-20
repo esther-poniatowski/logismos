@@ -7,8 +7,10 @@ import sys
 
 import pytest
 import yaml
-from anagraphe_read import ADDRESSING_ID, addressing_schema
+from anagraphe_read import ADDRESSING_ID, Target, addressing_schema
 from logismos.cli import main
+from logismos.workspace import load_argument_workspace, open_argument_unit_resolver
+from logismos import ArgumentUnitKind
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
@@ -297,3 +299,92 @@ def test_cli_reads_a_premise_from_a_selected_repository(
     output = capsys.readouterr().out
     assert "blocked: support-foreign" in output
     assert "still available: support-simulation" in output
+
+
+def test_argument_v2_reuses_evidence_and_derivation_results(argument_workspace: Path) -> None:
+    root = argument_workspace
+
+    def write(path: str, data: object) -> None:
+        (root / path).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    registry_path = root / "registry.yml"
+    registry = yaml.safe_load(registry_path.read_text(encoding="utf-8"))
+    for contract, filename in (
+        ("logismos:argument@2", "argument.v2.schema.yml"),
+        ("logismos:evidence@1", "evidence.v1.schema.yml"),
+        (None, "observation.v1.schema.yml"),
+    ):
+        source = ROOT / "schemas" / filename
+        (root / "schemas" / filename).write_bytes(source.read_bytes())
+        uri = yaml.safe_load(source.read_text(encoding="utf-8"))["$id"]
+        registry["resources"][uri] = f"schemas/{filename}"
+        if contract is not None:
+            registry["schemas"][contract] = f"schemas/{filename}"
+    write("registry.yml", registry)
+    observation = {"id": "evidence.batch", "unit": "sample"}
+    consequence = {"id": "derivation.batch", "unit": "result"}
+    argument_id = "argument.routes"
+    premise_a = {"id": argument_id, "unit": "A"}
+    premise_b = {"id": argument_id, "unit": "B"}
+    write("evidence.yml", {
+        "_schema": "logismos:evidence@1", "id": observation["id"],
+        "observations": [{"id": observation["unit"], "citation": {
+            "source": "Figure 3", "observation": "The sensor logged a sample.",
+        }}],
+    })
+    write("proof.yml", {
+        "_schema": "logismos:derivation@1", "id": consequence["id"], "type": "derivation",
+        "objects": [{"id": "outcome", "reading": "Sampling follows."}],
+        "moves": [{"id": "step", "kind": "deduction", "inputs": [], "outputs": ["outcome"],
+                   "warrant": {"source": "protocol", "error": "exact"}}],
+        "consequences": [{"id": "result", "from": "outcome"}],
+    })
+    argument = {
+        "_schema": "logismos:argument@2", "id": argument_id,
+        "claims": [
+            {"id": "C", "statement": "Sampling occurred.", "supports": [
+                {"id": "joint", "applies_when": "R", "inputs": [
+                    {"premise": premise_a}, {"premise": premise_b}, {"result": consequence},
+                ]},
+                {"id": "measurement", "inputs": [
+                    {"evidence": observation},
+                    {"citation": {"source": "Table 2", "observation": "Calibration passed."}},
+                ]},
+            ]},
+            {"id": "D", "statement": "A timestamp was logged.", "supports": [
+                {"id": "timestamp", "inputs": [{"evidence": observation}]},
+            ]},
+            *[
+                {"id": label, "statement": f"Premise {label}.", "supports": [
+                    {"inputs": [{"citation": {"source": "Log"}}]},
+                ]}
+                for label in ("A", "B")
+            ],
+        ],
+    }
+    write("argument-v2.yml", argument)
+
+    workspace = load_argument_workspace(root, Target(id=argument_id))
+    kind = open_argument_unit_resolver(root)
+    assert kind(Target(id=argument_id, unit="C")) is ArgumentUnitKind.CLAIM
+    assert kind(Target(id=argument_id, unit="joint")) is ArgumentUnitKind.SUPPORT
+    for rejected in (premise_b, {**consequence, "unit": "step"}):
+        (impact,) = workspace.support_impact(Target.parse(rejected))
+        assert impact.claim.unit == "C"
+        assert [(route.target.unit, route.applies_when) for route in impact.lost] == [
+            ("joint", "R"),
+        ]
+        assert [route.target.unit for route in impact.available] == ["measurement"]
+        assert impact.available[0].applies_when is None
+
+    measured, timestamp = workspace.support_impact(Target.parse(observation))
+    assert [route.target.unit for route in measured.lost] == ["measurement"]
+    assert [route.target.unit for route in measured.available] == ["joint"]
+    assert [route.target.unit for route in timestamp.lost] == ["timestamp"]
+
+    argument["claims"][0]["supports"][0]["inputs"][2]["result"] = {
+        **consequence, "unit": "step",
+    }
+    write("argument-v2.yml", argument)
+    with pytest.raises(ValueError, match="must cite a consequence"):
+        load_argument_workspace(root, Target(id=argument_id)).support_impact(Target.parse(premise_b))

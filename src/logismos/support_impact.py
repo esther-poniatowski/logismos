@@ -1,13 +1,34 @@
 """Trace the effect of a rejected claim or support in a brief argument."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
-from typing import NotRequired, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 from anagraphe_read import Target
 
 from .derivation_impact import DerivationRecord, Routes, derivation_routes
+
+
+class SupportInput(TypedDict, total=False):
+    """One citation or typed dependency in an argument route."""
+
+    citation: dict[str, str | None]
+    premise: dict[str, str]
+    evidence: dict[str, str]
+    result: dict[str, str]
+
+
+class Observation(TypedDict):
+    id: str
+    citation: dict[str, str]
+
+
+class EvidenceRecord(TypedDict):
+    """A record of observations that several routes can cite."""
+
+    id: str
+    observations: list[Observation]
 
 
 class SupportRecord(TypedDict, total=False):
@@ -18,6 +39,8 @@ class SupportRecord(TypedDict, total=False):
     type: str
     evidence: str
     derivation: dict[str, str]
+    inputs: list[SupportInput]
+    applies_when: str
 
 
 class ClaimCondition(TypedDict):
@@ -51,12 +74,31 @@ def condition_references(claim: ClaimRecord) -> tuple[dict[str, str], ...]:
     return tuple(condition["reference"] for condition in conditions if "reference" in condition)
 
 
+ReferenceRole = Literal["premise", "evidence", "result"]
+
+
+def support_references(support: SupportRecord) -> Iterator[tuple[ReferenceRole, dict[str, str]]]:
+    """Read dependencies from either published argument contract."""
+    for premise in support.get("premises", []):
+        yield "premise", premise
+    if "derivation" in support:
+        yield "result", support["derivation"]
+    for item in support.get("inputs", []):
+        if "premise" in item:
+            yield "premise", item["premise"]
+        if "evidence" in item:
+            yield "evidence", item["evidence"]
+        if "result" in item:
+            yield "result", item["result"]
+
+
 @dataclass(frozen=True)
 class SupportLocation:
     """Locate a support by its unit target when named, or by its current position."""
 
     target: Target | None
     index: int
+    applies_when: str | None = None
 
 
 @dataclass(frozen=True)
@@ -75,12 +117,11 @@ class ClaimImpact:
 @dataclass(frozen=True)
 class _Support:
     location: SupportLocation
-    premises: tuple[Target, ...]
-    derivation: Target | None
+    references: tuple[tuple[ReferenceRole, Target], ...]
 
     @property
     def inputs(self) -> tuple[Target, ...]:
-        return self.premises if self.derivation is None else (*self.premises, self.derivation)
+        return tuple(target for _, target in self.references)
 
 
 @dataclass(frozen=True)
@@ -112,6 +153,7 @@ def report_support_impact(
     failed: Target,
     *,
     derivations: Mapping[str, Sequence[DerivationRecord]] | None = None,
+    evidence: Mapping[str, Sequence[EvidenceRecord]] | None = None,
 ) -> tuple[ClaimImpact, ...]:
     """Report which recorded routes a rejected claim, support, or step affects.
 
@@ -121,9 +163,11 @@ def report_support_impact(
         Schema-valid argument records grouped by their Anagraphe repository IDs.
         The caller selects the revisions of the records.
     failed
-        The qualified target of a claim, support, or derivation step judged to fail.
+        The qualified target of a claim, support, observation, or derivation step judged to fail.
     derivations
         Schema-valid derivations grouped by repository.
+    evidence
+        Schema-valid reusable evidence records grouped by repository.
 
     Returns
     -------
@@ -143,14 +187,21 @@ def report_support_impact(
     """
     claims, argument_targets = _collect(arguments)
     routes, steps, consequences, derivation_records = derivation_routes(derivations or {})
-    if argument_targets.keys() & (routes.keys() | derivation_records):
-        raise ValueError("Argument and derivation identifiers must have distinct addresses")
+    evidence_records, observations = _evidence_targets(evidence or {})
+    record_targets = {target for target in argument_targets if target.unit is None}
+    if record_targets & (derivation_records | evidence_records) or derivation_records & evidence_records:
+        raise ValueError("Argument, derivation and evidence records must have distinct addresses")
     failed_kind = argument_targets.get(failed)
-    if failed_kind not in (ArgumentUnitKind.CLAIM, ArgumentUnitKind.SUPPORT) and failed not in steps:
-        raise ValueError(f"Failed target does not identify a supplied claim, support, or step: {failed}")
+    if (failed_kind not in (ArgumentUnitKind.CLAIM, ArgumentUnitKind.SUPPORT)
+            and failed not in steps and failed not in observations):
+        raise ValueError(
+            f"Failed target does not identify a supplied claim, support, observation, or step: {failed}"
+        )
     _validate_argument_references(
-        claims, argument_targets, routes.keys() | derivation_records, consequences
+        claims, argument_targets, derivation_records, set(routes), consequences,
+        evidence_records, observations,
     )
+    routes.update(dict.fromkeys(observations, ((),)))
     for step, alternatives in routes.items():
         if step in steps:
             for inputs in alternatives:
@@ -190,14 +241,15 @@ def report_support_impact(
 def _validate_argument_references(
     claims: Sequence[_Claim],
     argument_targets: Mapping[Target, ArgumentUnitKind],
-    derivation_targets: set[Target],
+    derivation_records: set[Target],
+    derivation_units: set[Target],
     consequences: set[Target],
+    evidence_records: set[Target],
+    observations: set[Target],
 ) -> None:
-    derivation_records = {target for target in derivation_targets if target.unit is None}
-
     def require_claim(target: Target, role: str) -> None:
         kind = argument_targets.get(target)
-        if Target(target.repository, target.id) in derivation_records or (
+        if Target(target.repository, target.id) in derivation_records | evidence_records or (
             kind is not None and kind is not ArgumentUnitKind.CLAIM
         ):
             raise ValueError(f"{role} must cite a claim: {target}")
@@ -206,15 +258,39 @@ def _validate_argument_references(
         for source in claim.condition_sources:
             require_claim(source, "Condition source")
         for support in claim.supports:
-            for premise in support.premises:
-                require_claim(premise, "Premise")
-            proof = support.derivation
-            if proof is not None:
-                record = Target(proof.repository, proof.id)
-                if argument_targets.get(record) is ArgumentUnitKind.RECORD or (
-                    proof in derivation_targets and proof not in consequences
+            for role, target in support.references:
+                record = Target(target.repository, target.id)
+                if role == "premise":
+                    require_claim(target, "Premise")
+                elif role == "evidence":
+                    if record in argument_targets or record in derivation_records or (
+                        record in evidence_records and target not in observations
+                    ):
+                        raise ValueError(f"Evidence input must cite an observation: {target}")
+                elif record in argument_targets or record in evidence_records or (
+                    (target in derivation_units or target in derivation_records)
+                    and target not in consequences
                 ):
-                    raise ValueError(f"Derivation support must cite a consequence: {proof}")
+                    raise ValueError(f"Derivation support must cite a consequence: {target}")
+
+
+def _evidence_targets(
+    evidence: Mapping[str, Sequence[EvidenceRecord]],
+) -> tuple[set[Target], set[Target]]:
+    records: set[Target] = set()
+    observations: set[Target] = set()
+    for repository, supplied in evidence.items():
+        for record in supplied:
+            address = Target.parse({"repository": repository, "id": record["id"]})
+            if address in records:
+                raise ValueError(f"Duplicate evidence identifier: {address}")
+            records.add(address)
+            for observation in record["observations"]:
+                target = Target.parse({**address.as_mapping(), "unit": observation["id"]})
+                if target in observations:
+                    raise ValueError(f"Duplicate observation identifier: {target}")
+                observations.add(target)
+    return records, observations
 
 
 def _collect(
@@ -236,13 +312,12 @@ def _collect(
                 supports = []
                 for position, support in enumerate(claim.get("supports", [])):
                     support_target = _unit(address, support.get("id"), units, ArgumentUnitKind.SUPPORT)
-                    premises = tuple(
-                        Target.parse(premise).normalized(repository)
-                        for premise in support.get("premises", [])
+                    references = tuple(
+                        (role, Target.parse(value).normalized(repository))
+                        for role, value in support_references(support)
                     )
-                    proof = support.get("derivation")
-                    derivation = Target.parse(proof).normalized(repository) if proof else None
-                    supports.append(_Support(SupportLocation(support_target, position), premises, derivation))
+                    location = SupportLocation(support_target, position, support.get("applies_when"))
+                    supports.append(_Support(location, references))
                 claims.append(
                     _Claim(address, target, index, claim["statement"], sources, tuple(supports))
                 )

@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 from typing import Any, cast
@@ -14,13 +14,16 @@ from referencing import Registry, Resource
 
 from .derivation_impact import DerivationRecord
 from .support_impact import (
-    ArgumentRecord, ArgumentUnitKind, ClaimImpact, _collect, condition_references,
-    report_support_impact,
+    ArgumentRecord, ArgumentUnitKind, ClaimImpact, EvidenceRecord, _collect,
+    condition_references, report_support_impact, support_references,
 )
 
 
-_ARGUMENT = "logismos:argument@1"
+_ARGUMENTS = ("logismos:argument@1", "logismos:argument@2")
 _DERIVATION = "logismos:derivation@1"
+_EVIDENCE = "logismos:evidence@1"
+_CONTRACTS = (*_ARGUMENTS, _DERIVATION, _EVIDENCE)
+_OBSERVATION_SCHEMA = "https://github.com/esther-poniatowski/logismos/schemas/observation.v1.schema.yml"
 
 
 @dataclass(frozen=True)
@@ -30,6 +33,7 @@ class ArgumentWorkspace:
     argument: Target
     arguments: Mapping[str, Sequence[ArgumentRecord]]
     derivations: Mapping[str, Sequence[DerivationRecord]]
+    evidence: Mapping[str, Sequence[EvidenceRecord]] = field(default_factory=dict)
 
     def support_impact(self, failed: Target) -> tuple[ClaimImpact, ...]:
         """Trace a failed target and return effects on the selected argument."""
@@ -39,6 +43,7 @@ class ArgumentWorkspace:
             self.arguments,
             failed.normalized(repository),
             derivations=self.derivations,
+            evidence=self.evidence,
         )
         return tuple(impact for impact in impacts if impact.record == self.argument)
 
@@ -55,12 +60,12 @@ def load_argument_workspace(
 
     read = _record_reader(repository)
     selected = read(argument)
-    if selected is None or selected[0] != _ARGUMENT:
+    if selected is None or selected[0] not in _ARGUMENTS:
         raise ValueError(f"Argument {argument.id} is unavailable.")
-    arguments, derivations = _linked_records(
+    arguments, derivations, evidence = _linked_records(
         argument, read, _validators(repository.root, repository.schema_registry)
     )
-    return ArgumentWorkspace(argument, arguments, derivations)
+    return ArgumentWorkspace(argument, arguments, derivations, evidence)
 
 
 def open_argument_unit_resolver(
@@ -78,10 +83,10 @@ def open_argument_unit_resolver(
     @cache
     def units(address: Target) -> dict[Target, ArgumentUnitKind]:
         loaded = read(address)
-        if loaded is None or loaded[0] != _ARGUMENT:
+        if loaded is None or loaded[0] not in _ARGUMENTS:
             return {}
         record = loaded[1]
-        _validate_record(address, record, validator(_ARGUMENT))
+        _validate_record(address, record, validator(loaded[0]))
         assert address.repository is not None
         _, kinds = _collect({address.repository: [cast(ArgumentRecord, record)]})
         return kinds
@@ -99,7 +104,7 @@ def _record_reader(
     repository_id = repository.identity.id
     available: dict[str, list[tuple[str, Mapping[str, Any]]]] = defaultdict(list)
     for record in repository.records():
-        if record.contract in (_ARGUMENT, _DERIVATION) and record.identifier and not record.problem:
+        if record.contract in _CONTRACTS and record.identifier and not record.problem:
             available[record.identifier].append((record.contract, record.data))
     def read(address: Target) -> tuple[str, Mapping[str, Any]] | None:
         if address.repository == repository_id:
@@ -113,7 +118,7 @@ def _record_reader(
             record = loaded.record
             if (loaded.verified and record is not None
                     and record.identifier == address.id
-                    and record.contract in (_ARGUMENT, _DERIVATION)):
+                    and record.contract in _CONTRACTS):
                 return record.contract, record.data
         return None
 
@@ -124,10 +129,13 @@ def _linked_records(
     argument: Target,
     read: Callable[[Target], tuple[str, Mapping[str, Any]] | None],
     validator: Callable[[str], Draft202012Validator],
-) -> tuple[dict[str, list[ArgumentRecord]], dict[str, list[DerivationRecord]]]:
+) -> tuple[
+    dict[str, list[ArgumentRecord]], dict[str, list[DerivationRecord]], dict[str, list[EvidenceRecord]]
+]:
     """Collect the arguments and derivations the assessment uses."""
     arguments: dict[str, list[ArgumentRecord]] = defaultdict(list)
     derivations: dict[str, list[DerivationRecord]] = defaultdict(list)
+    evidence: dict[str, list[EvidenceRecord]] = defaultdict(list)
     pending = [argument]
     seen = set()
     while pending:
@@ -141,20 +149,19 @@ def _linked_records(
         contract, record = loaded
         assert address.repository is not None
         _validate_record(address, record, validator(contract))
-        if contract == _ARGUMENT:
+        if contract in _ARGUMENTS:
             argument_record = cast(ArgumentRecord, record)
             arguments[address.repository].append(argument_record)
             references = [
                 reference
                 for claim in argument_record["claims"] for support in claim.get("supports", [])
-                for reference in (*support.get("premises", []), support.get("derivation"))
-                if reference is not None
+                for _, reference in support_references(support)
             ]
             references.extend(
                 reference for claim in argument_record["claims"]
                 for reference in condition_references(claim)
             )
-        else:
+        elif contract == _DERIVATION:
             derivations[address.repository].append(cast(DerivationRecord, record))
             references = [
                 value for section in ("moves", "segments") for step in record.get(section, [])
@@ -165,12 +172,15 @@ def _linked_records(
                 for value in (interpretation["of"], *interpretation.get("grounds", []))
                 if isinstance(value, dict)
             )
+        else:
+            evidence[address.repository].append(cast(EvidenceRecord, record))
+            continue
         pending.extend(
             Target(target.repository or address.repository, target.id)
             for reference in references
             if (target := Target.parse(reference)).id is not None
         )
-    return arguments, derivations
+    return arguments, derivations, evidence
 
 
 def _validate_record(
@@ -188,7 +198,8 @@ def _validators(
     if registry_path is None:
         raise ValueError("The workspace has no schema registry for Logismos records.")
     try:
-        index = yaml.safe_load((root / registry_path).read_text(encoding="utf-8"))["schemas"]
+        registry = yaml.safe_load((root / registry_path).read_text(encoding="utf-8"))
+        index = registry["schemas"]
         resources = Registry().with_resource(ADDRESSING_ID, Resource.from_contents(addressing_schema()))
     except (OSError, KeyError, TypeError, yaml.YAMLError) as error:
         raise ValueError(f"The Logismos schema registry is unavailable: {registry_path}.") from error
@@ -197,8 +208,14 @@ def _validators(
     def validator(contract: str) -> Draft202012Validator:
         try:
             schema = yaml.safe_load((root / index[contract]).read_text(encoding="utf-8"))
+            registry_resources = resources
+            if contract in (_ARGUMENTS[1], _EVIDENCE):
+                observation = root / registry["resources"][_OBSERVATION_SCHEMA]
+                registry_resources = resources.with_resource(
+                    _OBSERVATION_SCHEMA, Resource.from_contents(yaml.safe_load(observation.read_text()))
+                )
         except (OSError, KeyError, TypeError, yaml.YAMLError) as error:
             raise ValueError(f"The schema for {contract} is unavailable in {registry_path}.") from error
-        return Draft202012Validator(schema, registry=resources)
+        return Draft202012Validator(schema, registry=registry_resources)
 
     return validator

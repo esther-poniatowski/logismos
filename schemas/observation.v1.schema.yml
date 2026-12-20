@@ -1,0 +1,18 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: https://github.com/esther-poniatowski/logismos/schemas/observation.v1.schema.yml
+type: object
+additionalProperties: false
+required: [source]
+properties:
+  source:
+    type: string
+    title: source
+    x-kind: markdown-line
+    pattern: '\S'
+    description: Give the document and location where the reader can find this observation.
+  observation:
+    type: [string, 'null']
+    title: observation
+    x-kind: markdown
+    pattern: '\S'
+    description: State what this source shows. A source alone is enough for a brief citation.
