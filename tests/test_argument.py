@@ -106,6 +106,48 @@ def argument_workspace(tmp_path: Path) -> Path:
     return tmp_path
 
 
+@pytest.mark.parametrize("kind,role,allowed", [
+    ("proposition", "definition", True), ("proposition", "assumption", True),
+    ("posit", "definition", False), ("posit", "assumption", True),
+    ("observation", "definition", False), ("observation", "assumption", False),
+    ("measurement", "assumption", False), ("construction", "definition", False),
+])
+def test_role_admission_follows_the_schema(kind: str, role: str, allowed: bool) -> None:
+    from logismos.premises import premise_targets
+
+    graph = Target("study", "argument.example")
+    unit = Target("study", "argument.example", "input")
+    premises = [{"premise": "input", "role": role}]
+    if allowed:
+        assert premise_targets(graph, "infer", premises, {unit: kind}) == (unit,)
+    else:
+        with pytest.raises(ValueError, match=kind):
+            premise_targets(graph, "infer", premises, {unit: kind})
+
+
+def test_changed_role_declaration_controls_validation(argument_workspace: Path) -> None:
+    schema_path = argument_workspace / "schemas/argument-graph.v1.schema.yml"
+    schema = yaml.safe_load(schema_path.read_text())
+    role = schema["$defs"]["premise-role"]
+    role["x-unit-choices"]["by_kind"]["proposition"] = ["definition"]
+    schema_path.write_text(yaml.safe_dump(schema))
+    graph = {
+        "_schema": GRAPH, "id": "argument.test",
+        "claims": [
+            {"id": "a", "kind": "proposition", "statement": "A."},
+            {"id": "b", "kind": "proposition", "statement": "B."},
+        ],
+        "reasonings": [{
+            "id": "infer", "relation": "supports", "conclusion": "b",
+            "premises": [{"premise": "a", "role": "assumption"}],
+        }],
+    }
+    (argument_workspace / "graph.yml").write_text(yaml.safe_dump(graph))
+    workspace = load_argument_workspace(argument_workspace, Target(id=graph["id"]))
+    with pytest.raises(ValueError, match="assumption"):
+        workspace.support_impact(Target(id=graph["id"], unit="a"))
+
+
 @pytest.mark.parametrize("role", ["definition", "assumption"])
 @pytest.mark.parametrize("origin", ["stated", "supplied"])
 @pytest.mark.parametrize("presentation", ["formal", "prose", "asserted"])
@@ -179,7 +221,7 @@ def test_annotated_reference_resolves_its_claim_kind(argument_workspace: Path) -
     assert [item.claim.unit for item in workspace.support_impact(failed)] == ["signal"]
     premise["role"] = "definition"
     path.write_text(yaml.safe_dump(graph))
-    with pytest.raises(ValueError, match="not a proposition"):
+    with pytest.raises(ValueError, match="definition.*observation"):
         workspace = load_argument_workspace(argument_workspace, Target(id=graph["id"]))
         workspace.support_impact(failed)
 

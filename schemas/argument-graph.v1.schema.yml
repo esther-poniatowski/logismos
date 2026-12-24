@@ -192,15 +192,7 @@ $defs:
             title: premise
             description: Select the claim or recorded unit used here.
           role:
-            title: role
-            description: How does this reasoning use the proposition?
-            oneOf:
-              - const: definition
-                title: definition
-                description: The proposition stipulates a meaning. Check whether it captures the intended concept.
-              - const: assumption
-                title: assumption
-                description: The reasoning takes this proposition as a starting point. Check its justification and scope.
+            $ref: "#/$defs/premise-role"
           origin:
             title: origin
             description: Who supplies this premise for this inference?
@@ -211,6 +203,28 @@ $defs:
               - const: supplied
                 title: supplied
                 description: The reconstruction supplies an unstated premise. Ask whether the source intended it.
+  premise-role:
+    title: role
+    description: How does this reasoning use the proposition?
+    x-unit-choices:
+      reference: premise
+      sources:
+        - contract: logismos:argument-graph@1
+          collection: claims
+          field: kind
+        - contract: logismos:derivation-detail@1
+          collection: posits
+          value: posit
+      by_kind:
+        proposition: [definition, assumption]
+        posit: [assumption]
+    oneOf:
+      - const: definition
+        title: definition
+        description: The proposition stipulates a meaning. Check whether it captures the intended concept.
+      - const: assumption
+        title: assumption
+        description: The reasoning takes this proposition as a starting point. Check its justification and scope.
   endpoint:
     oneOf:
       - $ref: "#/$defs/label"

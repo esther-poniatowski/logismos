@@ -9,7 +9,7 @@ from typing import Literal, NotRequired, TypedDict
 from anagraphe_read import Target
 
 from .derivation_impact import DerivationRecord, Routes, derivation_routes
-from .premises import Premise, endpoint_target, premise_targets
+from .premises import Premise, RoleChoices, endpoint_target, premise_targets
 
 
 class SupportInput(TypedDict, total=False):
@@ -179,6 +179,7 @@ def report_support_impact(
     *,
     derivations: Mapping[str, Sequence[DerivationRecord]] | None = None,
     evidence: Mapping[str, Sequence[EvidenceRecord]] | None = None,
+    roles: RoleChoices | None = None,
 ) -> tuple[ClaimImpact, ...]:
     """Report which recorded routes a rejected claim, reasoning, support, assumption, or step affects.
 
@@ -193,6 +194,9 @@ def report_support_impact(
         Schema-valid derivations grouped by repository.
     evidence
         Schema-valid reusable evidence records grouped by repository.
+
+    roles
+        Permitted roles by unit kind, read from the workspace graph schema when available.
 
     Returns
     -------
@@ -218,7 +222,7 @@ def report_support_impact(
         for proof in records
         for posit in proof.get("posits", [])
     }
-    claims, argument_targets = _collect(arguments, posits=posits)
+    claims, argument_targets = _collect(arguments, posits=posits, roles=roles)
     routes, steps, consequences, derivation_records = derivation_routes(derivations or {})
     evidence_records, observations = _evidence_targets(evidence or {})
     record_targets = {target for target in argument_targets if target.unit is None}
@@ -384,6 +388,7 @@ def _evidence_targets(
 
 def _collect(
     arguments: Mapping[str, Sequence[ArgumentRecord]], *, posits: set[Target] | None = None,
+    roles: RoleChoices | None = None,
 ) -> tuple[list[_Claim], dict[Target, ArgumentUnitKind]]:
     kinds = {target: "posit" for target in posits or ()}
     kinds.update({
@@ -401,7 +406,7 @@ def _collect(
             address = Target.parse({"repository": repository, "id": record_id})
             _register(units, address, ArgumentUnitKind.RECORD)
             if "reasonings" in record:
-                claims.extend(_graph_conclusions(address, record, units, kinds))
+                claims.extend(_graph_conclusions(address, record, units, kinds, roles))
                 continue
             for index, claim in enumerate(record["claims"]):
                 target = _unit(address, claim.get("id"), units, ArgumentUnitKind.CLAIM)
@@ -426,7 +431,7 @@ def _collect(
 
 def _graph_conclusions(
     address: Target, record: ArgumentRecord, units: dict[Target, ArgumentUnitKind],
-    kinds: Mapping[Target, str],
+    kinds: Mapping[Target, str], roles: RoleChoices | None,
 ) -> list[_Claim]:
     """Group independent reasonings by conclusion, retaining each joint premise list."""
     statements = {}
@@ -445,7 +450,7 @@ def _graph_conclusions(
         location = SupportLocation(
             target, position, reasoning.get("applies_when"), reasoning["relation"],
         )
-        targets = premise_targets(address, reasoning["id"], reasoning["premises"], kinds)
+        targets = premise_targets(address, reasoning["id"], reasoning["premises"], kinds, roles)
         premises = tuple(("endpoint", endpoint(premise)) for premise in targets)
         conclusion = endpoint(endpoint_target(address, reasoning["conclusion"]))
         by_conclusion[conclusion].append(_Support(location, premises, False))

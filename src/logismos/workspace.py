@@ -13,7 +13,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
 from .derivation_impact import DerivationRecord, derivation_routes
-from .premises import premise_reference
+from .premises import RoleChoices, premise_reference, role_choices
 from .reconstruction import DERIVATION, DETAIL, GRAPH, reconstruct_derivation
 from .support_impact import (
     ArgumentRecord, ArgumentUnitKind, ClaimImpact, EvidenceRecord, _collect,
@@ -35,6 +35,7 @@ class ArgumentWorkspace:
     arguments: Mapping[str, Sequence[ArgumentRecord]]
     derivations: Mapping[str, Sequence[DerivationRecord]]
     evidence: Mapping[str, Sequence[EvidenceRecord]] = field(default_factory=dict)
+    roles: RoleChoices | None = None
 
     def support_impact(self, failed: Target) -> tuple[ClaimImpact, ...]:
         """Trace a failed target and return effects on the selected argument."""
@@ -45,6 +46,7 @@ class ArgumentWorkspace:
             failed.normalized(repository),
             derivations=self.derivations,
             evidence=self.evidence,
+            roles=self.roles,
         )
         return tuple(impact for impact in impacts if impact.record == self.argument)
 
@@ -63,10 +65,12 @@ def load_argument_workspace(
     selected = read(argument)
     if selected is None or selected[0] not in (_ARGUMENT, GRAPH):
         raise ValueError(f"Argument {argument.id} is unavailable.")
-    arguments, derivations, evidence = _linked_records(
-        argument, read, _validators(repository.root, repository.schema_registry)
-    )
-    return ArgumentWorkspace(argument, arguments, derivations, evidence)
+    validator = _validators(repository.root, repository.schema_registry)
+    arguments, derivations, evidence = _linked_records(argument, read, validator)
+    roles = role_choices(validator(GRAPH).schema) if any(
+        "reasonings" in record for records in arguments.values() for record in records
+    ) else None
+    return ArgumentWorkspace(argument, arguments, derivations, evidence, roles)
 
 
 def load_derivation(root: Path, derivation: Target, *, config: Path | None = None) -> Mapping[str, Any]:
@@ -95,8 +99,9 @@ def _reconstruct(
     graph = read(graph_address)
     if graph is None or graph[0] != GRAPH:
         raise ValueError(f"{address}: argument graph {graph_address} is unavailable.")
-    _validate_record(graph_address, graph[1], validator(GRAPH))
-    proof = reconstruct_derivation(record, graph[1], address.repository)
+    graph_schema = validator(GRAPH)
+    _validate_record(graph_address, graph[1], graph_schema)
+    proof = reconstruct_derivation(record, graph[1], address.repository, roles=role_choices(graph_schema.schema))
     _validate_record(address, proof, validator(DERIVATION))
     derivation_routes({address.repository: [cast(DerivationRecord, proof)]})
     return proof
@@ -122,7 +127,8 @@ def open_argument_unit_resolver(
         record = loaded[1]
         _validate_record(address, record, validator(loaded[0]))
         assert address.repository is not None
-        _, kinds = _collect({address.repository: [cast(ArgumentRecord, record)]})
+        roles = role_choices(validator(GRAPH).schema) if loaded[0] == GRAPH else None
+        _, kinds = _collect({address.repository: [cast(ArgumentRecord, record)]}, roles=roles)
         return kinds
 
     def resolve(target: Target) -> ArgumentUnitKind | None:

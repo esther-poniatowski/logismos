@@ -6,7 +6,7 @@ from typing import Any
 from anagraphe_read import Target
 
 from .derivation_impact import Dependency
-from .premises import premise_reference, premise_targets
+from .premises import RoleChoices, premise_reference, premise_targets
 
 
 Record = Mapping[str, Any]
@@ -34,7 +34,9 @@ def _segment(segment: Record, moves: Mapping[str, Record]) -> Record:
     }
 
 
-def reconstruct_derivation(detail: Record, graph: Record, repository: str) -> dict[str, Any]:
+def reconstruct_derivation(
+    detail: Record, graph: Record, repository: str, *, roles: RoleChoices | None = None,
+) -> dict[str, Any]:
     """Build a transient proof from schema-validated records in the same repository.
 
     A move or consequence names its supporting reasoning by label. The graph supplies
@@ -75,7 +77,7 @@ def reconstruct_derivation(detail: Record, graph: Record, repository: str) -> di
         row = edges[unit]
         if row["relation"] != "supports":
             raise ValueError(f"{graph_id}#{unit}: expected a supporting reasoning.")
-        premise_targets(graph_target, unit, row["premises"], kinds)
+        premise_targets(graph_target, unit, row["premises"], kinds, roles)
         inputs = [endpoint(premise_reference(value)) for value in row["premises"]]
         for value in inputs:
             if isinstance(value, str) and value not in premises:
