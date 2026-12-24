@@ -2,7 +2,50 @@
 
 import pytest
 from anagraphe_read import Target
-from logismos import report_support_impact
+from logismos import DependencyGraph, derivation_routes, report_support_impact
+
+
+def test_public_graph_preserves_joint_inputs_and_alternative_producers() -> None:
+    proof = {
+        "id": "derivation.example",
+        "posits": [{"id": "p"}, {"id": "q"}, {"id": "r"}],
+        "objects": [{"id": "x"}, {"id": "unused"}],
+        "moves": [
+            {"id": "joint", "inputs": ["p", "q"], "outputs": ["x"]},
+            {"id": "independent", "inputs": ["r"], "outputs": ["x"]},
+        ],
+        "consequences": [{"id": "answer", "from": "x"}],
+    }
+    graph = derivation_routes({"study": [proof]})
+    assert isinstance(graph, DependencyGraph)
+
+    def unit(name: str) -> Target:
+        return Target("study", "derivation.example", name)
+
+    assert graph.routes[unit("x")] == ((unit("joint"),), (unit("independent"),))
+    assert graph.routes[unit("joint")] == ((unit("p"), unit("q")),)
+    assert graph.routes[unit("p")] == ((),)
+    assert graph.routes[unit("unused")] == ()
+    assert graph.upstream([unit("answer")]) == {
+        unit(name) for name in ("answer", "x", "joint", "independent", "p", "q", "r")
+    }
+
+
+def test_public_graph_traces_warrants_and_stops_at_cycles_and_external_leaves() -> None:
+    external = Target(id="model.example", unit="law")
+    proof = {
+        "id": "derivation.example",
+        "objects": [{"id": "x"}, {"id": "y"}],
+        "moves": [
+            {"id": "a", "inputs": ["y"], "outputs": ["x"],
+             "warrant": {"applies_because": "basis"}},
+            {"id": "b", "inputs": ["x"], "outputs": ["y"]},
+        ],
+        "interpretations": [{"id": "basis", "of": external.as_mapping()}],
+    }
+    graph = derivation_routes({None: [proof]})
+    local = {Target(id=proof["id"], unit=key) for key in ("x", "y", "a", "b", "basis")}
+    assert graph.upstream([Target(id=proof["id"], unit="x")]) == local | {external}
 
 
 @pytest.mark.parametrize("duplicate_kind", ["claim", "support"])

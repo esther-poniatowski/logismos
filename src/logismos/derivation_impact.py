@@ -1,8 +1,8 @@
 """Translate recorded derivation dependencies into support routes."""
 
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
-from typing import NotRequired, TypedDict
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import NamedTuple, NotRequired, TypedDict
 
 from anagraphe_read import Target
 
@@ -70,10 +70,44 @@ class DerivationRecord(Identified):
 Routes = dict[Target, tuple[tuple[Target, ...], ...]]
 
 
+class DependencyGraph(NamedTuple):
+    """Dependencies of reconstructed proofs, indexed by logical target.
+
+    Each entry in routes lists alternative ways to establish its target. Each
+    alternative requires all its members together. An empty list of alternatives
+    means unresolved. A single empty alternative means a declared starting point.
+    """
+
+    routes: Routes
+    steps: set[Target]
+    consequences: set[Target]
+    records: set[Target]
+
+    def upstream(self, targets: Iterable[Target]) -> set[Target]:
+        """Trace all recorded alternatives, including the starting targets.
+
+        Return each reachable unit once, even in a cycle. External references
+        with no supplied definition are leaves. This is a dependency inventory,
+        so membership alone does not imply that a unit is indispensable.
+        """
+        pending = list(targets)
+        seen: set[Target] = set()
+        while pending:
+            target = pending.pop()
+            if target in seen:
+                continue
+            seen.add(target)
+            for alternative in self.routes.get(target, ()):
+                pending.extend(alternative)
+        return seen
+
+
 def derivation_routes(
-    derivations: Mapping[str, Sequence[DerivationRecord]],
-) -> tuple[Routes, set[Target], set[Target], set[Target]]:
-    """Return producer, object and consequence routes and the typed target sets.
+    derivations: Mapping[str, Sequence[DerivationRecord]] | Mapping[None, Sequence[DerivationRecord]],
+) -> DependencyGraph:
+    """Build the dependency graph of reconstructed proofs grouped by repository.
+
+    Use a None key for a local workspace with unqualified targets.
 
     A producer depends on its inputs and any interpretation named in its
     warrant. A segment also depends on its member moves and nested segments.
@@ -88,12 +122,15 @@ def derivation_routes(
     records: set[Target] = set()
     for repository, supplied in derivations.items():
         for derivation in supplied:
-            address = Target.parse({"repository": repository, "id": derivation["id"]})
+            fields = {"id": derivation["id"]}
+            if repository is not None:
+                fields["repository"] = repository
+            address = Target.parse(fields)
             if address in records:
                 raise ValueError(f"Duplicate derivation identifier: {address}")
             records.add(address)
             _add_derivation(address, derivation, routes, steps, consequences)
-    return routes, steps, consequences, records
+    return DependencyGraph(routes, steps, consequences, records)
 
 
 def _add_derivation(
