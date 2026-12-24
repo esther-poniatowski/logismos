@@ -1,5 +1,6 @@
-"""Trace the effect of a rejected claim or support in a brief argument."""
+"""Trace failures through brief arguments and argument graphs."""
 
+from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -59,11 +60,22 @@ class ClaimRecord(TypedDict):
     supports: NotRequired[list[SupportRecord]]
 
 
+class Reasoning(TypedDict):
+    """A graph-local reasoning with local labels or qualified endpoints."""
+
+    id: str
+    relation: Literal["supports", "tests", "refutes"]
+    premises: list[str | dict[str, str]]
+    conclusion: str | dict[str, str]
+    applies_when: NotRequired[str]
+
+
 class ArgumentRecord(TypedDict):
     """Fields used by the report in a schema-valid argument record."""
 
     id: str
     claims: list[ClaimRecord]
+    reasonings: NotRequired[list[Reasoning]]
 
 
 def condition_references(claim: ClaimRecord) -> tuple[dict[str, str], ...]:
@@ -74,7 +86,7 @@ def condition_references(claim: ClaimRecord) -> tuple[dict[str, str], ...]:
     return tuple(condition["reference"] for condition in conditions if "reference" in condition)
 
 
-ReferenceRole = Literal["premise", "evidence", "result"]
+ReferenceRole = Literal["premise", "evidence", "result", "endpoint"]
 
 
 def support_references(support: SupportRecord) -> Iterator[tuple[ReferenceRole, dict[str, str]]]:
@@ -99,6 +111,7 @@ class SupportLocation:
     target: Target | None
     index: int
     applies_when: str | None = None
+    relation: str = "supports"
 
 
 @dataclass(frozen=True)
@@ -133,6 +146,7 @@ class _Claim:
     statement: str
     condition_sources: tuple[Target, ...]
     supports: tuple[_Support, ...]
+    given: bool = False
 
 
 class ArgumentUnitKind(Enum):
@@ -141,12 +155,19 @@ class ArgumentUnitKind(Enum):
     RECORD = "argument"
     CLAIM = "claim"
     SUPPORT = "support"
+    REASONING = "reasoning"
 
 
 class _State(Enum):
     AVAILABLE = "available"
     BLOCKED = "blocked"
     UNRESOLVED = "unresolved"
+
+
+# A graph's reasoning about a cited unit must not replace its source record
+# or another argument's reasoning about the same unit.
+_Node = Target | tuple[Target, Target]
+_Routes = dict[_Node, tuple[tuple[_Node, ...], ...]]
 
 
 def report_support_impact(
@@ -156,7 +177,7 @@ def report_support_impact(
     derivations: Mapping[str, Sequence[DerivationRecord]] | None = None,
     evidence: Mapping[str, Sequence[EvidenceRecord]] | None = None,
 ) -> tuple[ClaimImpact, ...]:
-    """Report which recorded routes a rejected claim, support, or step affects.
+    """Report which recorded routes a rejected claim, reasoning, support, or step affects.
 
     Parameters
     ----------
@@ -164,7 +185,7 @@ def report_support_impact(
         Schema-valid argument records grouped by their Anagraphe repository IDs.
         The caller selects the revisions of the records.
     failed
-        The qualified target of a claim, support, observation, or derivation step judged to fail.
+        The qualified target of a claim, support, reasoning, observation, or derivation step judged to fail.
     derivations
         Schema-valid derivations grouped by repository.
     evidence
@@ -174,8 +195,10 @@ def report_support_impact(
     -------
     tuple of ClaimImpact
         Affected claims in input order. Each support takes all its premises
-        jointly. A bare evidence citation makes a recorded route available.
-        Missing claims and circular support without a grounded route stay
+        jointly. Tests and refutations are tracked separately from positive support.
+        A bare evidence citation makes a recorded route available.
+        A graph claim used only as a premise is a recorded input. Missing
+        claims and circular support without a grounded route stay
         unresolved. The report includes claims whose routes become unresolved
         after the failure. It evaluates dependencies and leaves the adequacy
         of the evidence to the evaluator.
@@ -193,33 +216,25 @@ def report_support_impact(
     if record_targets & (derivation_records | evidence_records) or derivation_records & evidence_records:
         raise ValueError("Argument, derivation and evidence records must have distinct addresses")
     failed_kind = argument_targets.get(failed)
-    if (failed_kind not in (ArgumentUnitKind.CLAIM, ArgumentUnitKind.SUPPORT)
+    if (failed_kind not in (ArgumentUnitKind.CLAIM, ArgumentUnitKind.SUPPORT, ArgumentUnitKind.REASONING)
             and failed not in steps and failed not in observations):
         raise ValueError(
-            f"Failed target does not identify a supplied claim, support, observation, or step: {failed}"
+            f"Failed target does not identify a supplied claim, support, reasoning, observation, or step: {failed}"
         )
     _validate_argument_references(
-        claims, argument_targets, derivation_records, set(routes), consequences,
+        claims, argument_targets, derivation_records, set(routes), steps, consequences,
         evidence_records, observations,
     )
     routes.update(dict.fromkeys(observations, ((),)))
-    for step, alternatives in routes.items():
-        if step in steps:
-            for inputs in alternatives:
-                for target in inputs:
-                    if argument_targets.get(target) is ArgumentUnitKind.SUPPORT:
-                        raise ValueError(f"{step}: derivation input {target} names a support. Cite its claim.")
-    for claim in claims:
-        for support in claim.supports:
-            if support.location.target is not None:
-                routes[support.location.target] = () if support.incomplete else (support.inputs,)
-        if claim.target is not None:
-            routes[claim.target] = tuple(
-                (support.location.target,) if support.location.target else support.inputs
-                for support in claim.supports if not support.incomplete or support.location.target
-            )
-    baseline = _settle(routes)
-    states = _settle(routes, failed)
+    for step in steps:
+        for inputs in routes[step]:
+            for target in inputs:
+                kind = argument_targets.get(target)
+                if kind in (ArgumentUnitKind.SUPPORT, ArgumentUnitKind.REASONING):
+                    raise ValueError(f"{step}: derivation input {target} names a {kind.value}. Cite its claim.")
+    dependencies = _argument_routes(claims, routes, steps)
+    baseline = _settle(dependencies)
+    states = _settle(dependencies, failed)
     impacts = []
     for claim in claims:
         support_states: dict[_State, list[SupportLocation]] = {state: [] for state in _State}
@@ -239,11 +254,60 @@ def report_support_impact(
     return tuple(impacts)
 
 
+def _argument_routes(claims: Sequence[_Claim], proof: Routes, steps: set[Target]) -> _Routes:
+    """Keep distinct arguments about a shared result local to their own graphs."""
+    routes: _Routes = dict(proof)
+    scoped = {
+        (claim.record, claim.target) for claim in claims
+        if claim.target is not None
+        and Target(claim.target.repository, claim.target.id) != claim.record
+        and any(s.location.relation == "supports" for s in claim.supports)
+    }
+
+    def node(record: Target, target: Target) -> _Node:
+        return (record, target) if (record, target) in scoped else target
+
+    for claim in claims:
+        for support in claim.supports:
+            location = support.location
+            if location.target is None:
+                continue
+            inputs = tuple(node(claim.record, t) for t in support.inputs)
+            if claim.target in proof and location.relation == "supports":
+                inputs += _proof_dependencies(claim.target, support, proof, steps)
+            routes[location.target] = () if support.incomplete else (inputs,)
+        if claim.target is None:
+            continue
+        conclusion = node(claim.record, claim.target)
+        if claim.given:
+            routes[conclusion] = ((),)
+        elif Target(claim.target.repository, claim.target.id) == claim.record or conclusion in scoped:
+            routes[conclusion] = tuple(
+                (support.location.target,) if support.location.target else support.inputs
+                for support in claim.supports
+                if support.location.relation == "supports"
+                and (not support.incomplete or support.location.target)
+            )
+    return routes
+
+
+def _proof_dependencies(
+    output: Target, support: _Support, routes: Routes, steps: set[Target],
+) -> tuple[Target, ...]:
+    """Keep the proof's warrant and producer dependencies on a reused output."""
+    producers = [route[0] for route in routes[output] if len(route) == 1 and route[0] in steps]
+    # Match the declared inputs as well as the output. A step may also require
+    # a warrant or the moves of a segment, which are absent from the graph.
+    matching = [step for step in producers if set(support.inputs) <= set(routes[step][0])]
+    return (matching[0],) if len(matching) == 1 else (output,)
+
+
 def _validate_argument_references(
     claims: Sequence[_Claim],
     argument_targets: Mapping[Target, ArgumentUnitKind],
     derivation_records: set[Target],
     derivation_units: set[Target],
+    steps: set[Target],
     consequences: set[Target],
     evidence_records: set[Target],
     observations: set[Target],
@@ -255,7 +319,20 @@ def _validate_argument_references(
         ):
             raise ValueError(f"{role} must cite a claim: {target}")
 
+    def check_endpoint(target: Target) -> None:
+        record = Target(target.repository, target.id)
+        if record in argument_targets:
+            require_claim(target, "Graph endpoint")
+            if target not in argument_targets:
+                raise ValueError(f"Unknown claim: {target}")
+        elif record in evidence_records and target not in observations:
+            raise ValueError(f"Graph endpoint must cite an observation: {target}")
+        elif record in derivation_records and (target not in derivation_units or target in steps):
+            raise ValueError(f"Graph endpoint must cite a proof object or result: {target}")
+
     for claim in claims:
+        if claim.target is not None and claim.record != Target(claim.target.repository, claim.target.id):
+            check_endpoint(claim.target)
         for source in claim.condition_sources:
             require_claim(source, "Condition source")
         for support in claim.supports:
@@ -268,6 +345,8 @@ def _validate_argument_references(
                         record in evidence_records and target not in observations
                     ):
                         raise ValueError(f"Evidence input must cite an observation: {target}")
+                elif role == "endpoint":
+                    check_endpoint(target)
                 elif record in argument_targets or record in evidence_records or (
                     (target in derivation_units or target in derivation_records)
                     and target not in consequences
@@ -304,6 +383,9 @@ def _collect(
             record_id = record["id"]
             address = Target.parse({"repository": repository, "id": record_id})
             _register(units, address, ArgumentUnitKind.RECORD)
+            if "reasonings" in record:
+                claims.extend(_graph_conclusions(address, record, units))
+                continue
             for index, claim in enumerate(record["claims"]):
                 target = _unit(address, claim.get("id"), units, ArgumentUnitKind.CLAIM)
                 sources = tuple(
@@ -325,6 +407,50 @@ def _collect(
     return claims, units
 
 
+def _graph_conclusions(
+    address: Target, record: ArgumentRecord, units: dict[Target, ArgumentUnitKind],
+) -> list[_Claim]:
+    """Group independent reasonings by conclusion, retaining each joint premise list."""
+    statements = {}
+    for claim in record["claims"]:
+        target = _unit(address, claim["id"], units, ArgumentUnitKind.CLAIM)
+        statements[target] = claim["statement"]
+
+    def endpoint(value: str | dict[str, str]) -> Target:
+        if isinstance(value, str):
+            target = Target(address.repository, address.id, value)
+            if target not in statements:
+                raise ValueError(f"Unknown local claim: {target}")
+            return target
+        target = Target.parse(value).normalized(address.repository)
+        if target.id == address.id and target.repository == address.repository and target not in statements:
+            raise ValueError(f"Unknown local claim: {target}")
+        return target
+
+    by_conclusion: dict[Target, list[_Support]] = defaultdict(list)
+    for position, reasoning in enumerate(record["reasonings"]):
+        target = _unit(address, reasoning["id"], units, ArgumentUnitKind.REASONING)
+        location = SupportLocation(
+            target, position, reasoning.get("applies_when"), reasoning["relation"],
+        )
+        premises = tuple(("endpoint", endpoint(value)) for value in reasoning["premises"])
+        conclusion = endpoint(reasoning["conclusion"])
+        by_conclusion[conclusion].append(_Support(location, premises, False))
+    inputs = {
+        target for supports in by_conclusion.values()
+        for support in supports for target in support.inputs
+    }
+    for target in by_conclusion:
+        if target not in statements:
+            prefix = "" if target.repository == address.repository else f"{target.repository}/"
+            statements[target] = f"{prefix}{target.id}#{target.unit}"
+    return [
+        _Claim(address, target, index, statement, (), tuple(by_conclusion.get(target, ())),
+               given=target in inputs and target not in by_conclusion)
+        for index, (target, statement) in enumerate(statements.items())
+    ]
+
+
 def _register(units: dict[Target, ArgumentUnitKind], target: Target, kind: ArgumentUnitKind) -> None:
     if target in units:
         raise ValueError(f"Duplicate argument or unit identifier: {target}")
@@ -341,7 +467,7 @@ def _unit(
     return target
 
 
-def _support_state(support: _Support, states: Mapping[Target, _State]) -> _State:
+def _support_state(support: _Support, states: Mapping[_Node, _State]) -> _State:
     if support.location.target is not None:
         return states.get(support.location.target, _State.UNRESOLVED)
     if support.incomplete:
@@ -349,7 +475,7 @@ def _support_state(support: _Support, states: Mapping[Target, _State]) -> _State
     return _route_state(support.inputs, states)
 
 
-def _route_state(inputs: tuple[Target, ...], states: Mapping[Target, _State]) -> _State:
+def _route_state(inputs: tuple[_Node, ...], states: Mapping[_Node, _State]) -> _State:
     premises = {states.get(target, _State.UNRESOLVED) for target in inputs}
     if _State.BLOCKED in premises:
         return _State.BLOCKED
@@ -358,9 +484,9 @@ def _route_state(inputs: tuple[Target, ...], states: Mapping[Target, _State]) ->
     return _State.AVAILABLE
 
 
-def _settle(routes: Routes, failed: Target | None = None) -> dict[Target, _State]:
+def _settle(routes: _Routes, failed: Target | None = None) -> dict[_Node, _State]:
     # Start unresolved so an ungrounded cycle cannot establish its own premises.
-    states: dict[Target, _State] = {} if failed is None else {failed: _State.BLOCKED}
+    states: dict[_Node, _State] = {} if failed is None else {failed: _State.BLOCKED}
     while True:
         settled = {}
         for target, alternatives in routes.items():

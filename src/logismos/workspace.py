@@ -20,9 +20,10 @@ from .support_impact import (
 
 
 _ARGUMENT = "logismos:argument@1"
+_GRAPH = "logismos:argument-graph@1"
 _DERIVATION = "logismos:derivation@1"
 _EVIDENCE = "logismos:evidence@1"
-_CONTRACTS = (_ARGUMENT, _DERIVATION, _EVIDENCE)
+_CONTRACTS = (_ARGUMENT, _GRAPH, _DERIVATION, _EVIDENCE)
 _OBSERVATION_SCHEMA = "https://github.com/esther-poniatowski/logismos/schemas/observation.v1.schema.yml"
 
 
@@ -60,7 +61,7 @@ def load_argument_workspace(
 
     read = _record_reader(repository)
     selected = read(argument)
-    if selected is None or selected[0] != _ARGUMENT:
+    if selected is None or selected[0] not in (_ARGUMENT, _GRAPH):
         raise ValueError(f"Argument {argument.id} is unavailable.")
     arguments, derivations, evidence = _linked_records(
         argument, read, _validators(repository.root, repository.schema_registry)
@@ -83,7 +84,7 @@ def open_argument_unit_resolver(
     @cache
     def units(address: Target) -> dict[Target, ArgumentUnitKind]:
         loaded = read(address)
-        if loaded is None or loaded[0] != _ARGUMENT:
+        if loaded is None or loaded[0] not in (_ARGUMENT, _GRAPH):
             return {}
         record = loaded[1]
         _validate_record(address, record, validator(loaded[0]))
@@ -149,7 +150,14 @@ def _linked_records(
         contract, record = loaded
         assert address.repository is not None
         _validate_record(address, record, validator(contract))
-        if contract == _ARGUMENT:
+        if contract == _GRAPH:
+            arguments[address.repository].append(cast(ArgumentRecord, record))
+            references = [
+                endpoint for reasoning in record["reasonings"]
+                for endpoint in (*reasoning["premises"], reasoning["conclusion"])
+                if isinstance(endpoint, dict)
+            ]
+        elif contract == _ARGUMENT:
             argument_record = cast(ArgumentRecord, record)
             arguments[address.repository].append(argument_record)
             references = [

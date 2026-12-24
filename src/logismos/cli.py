@@ -15,7 +15,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = ArgumentParser(prog="logismos")
     commands = parser.add_subparsers(dest="command", required=True)
     impact = commands.add_parser(
-        "support-impact", help="Report how a failed unit affects an argument's recorded supports"
+        "support-impact", help="Trace failures in a brief argument or argument graph"
     )
     impact.add_argument("argument", metavar="ARGUMENT", help="ID of the argument record")
     impact.add_argument("failed", metavar="RECORD#UNIT", help="Record and unit IDs of the failed item")
@@ -42,7 +42,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         print("No recorded support in the selected argument is blocked.")
     for claim in affected:
         label = claim.claim.unit if claim.claim else f"claim {claim.claim_index + 1}"
-        print(f"{label} · {claim.statement}")
+        if claim.claim and (
+            claim.claim.id != claim.record.id or claim.claim.repository != claim.record.repository
+        ):
+            print(claim.statement)
+        else:
+            print(f"{label} · {claim.statement}")
         print(f"  blocked: {_locations(claim.lost)}")
         print(f"  still available: {_locations(claim.available)}")
         print(f"  unresolved: {_locations(claim.unresolved)}")
@@ -51,6 +56,7 @@ def main(argv: Sequence[str] | None = None) -> None:
 def _locations(locations: tuple[SupportLocation, ...]) -> str:
     return ", ".join(
         (location.target.unit if location.target else f"support {location.index + 1}")
+        + (f" ({location.relation})" if location.relation != "supports" else "")
         + (f" (applies when {location.applies_when})" if location.applies_when else "")
         for location in locations
     ) or "none recorded"

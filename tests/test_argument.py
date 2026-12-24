@@ -17,6 +17,7 @@ from referencing import Registry, Resource
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = "logismos:argument@1"
+GRAPH = "logismos:argument-graph@1"
 BASE = {"_schema": CONTRACT, "id": "argument.result"}
 MEASUREMENT = {"id": "argument.measurement", "unit": "measured-effect"}
 SIMULATION = {"id": "argument.result", "unit": "support-simulation"}
@@ -54,6 +55,8 @@ def argument_workspace(tmp_path: Path) -> Path:
     (schema_path / schema.name).write_bytes(schema.read_bytes())
     derivation = ROOT / "schemas/derivation.v1.schema.yml"
     (schema_path / derivation.name).write_bytes(derivation.read_bytes())
+    graph = ROOT / "schemas/argument-graph.v1.schema.yml"
+    (schema_path / graph.name).write_bytes(graph.read_bytes())
 
     def write(path: str, data: object) -> None:
         (tmp_path / path).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
@@ -75,6 +78,7 @@ def argument_workspace(tmp_path: Path) -> Path:
         "_schema": "kleisis:schema-registry@2",
         "schemas": {
             CONTRACT: f"schemas/{schema.name}",
+            GRAPH: f"schemas/{graph.name}",
             "logismos:derivation@1": f"schemas/{derivation.name}",
             "test:review@1": "schemas/review.schema.yml",
         },
@@ -96,6 +100,89 @@ def argument_workspace(tmp_path: Path) -> Path:
     })
     write("review.yml", {"_schema": "test:review@1", "target": SIMULATION})
     return tmp_path
+
+
+def test_graph_joint_premises_and_independent_support(
+    argument_workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    graph = {
+        "_schema": GRAPH, "id": "argument.graph",
+        "claims": [{"id": name, "kind": "proposition", "statement": name} for name in "ABCD"],
+        "reasonings": [
+            {"id": "joint", "relation": "supports", "premises": ["A", "B"],
+             "conclusion": "C", "applies_when": "R"},
+            {"id": "independent", "relation": "supports", "premises": ["A"], "conclusion": "C"},
+            {"id": "next", "relation": "supports", "premises": ["C"], "conclusion": "D"},
+        ],
+    }
+    path = argument_workspace / "graph.yml"
+    path.write_text(yaml.safe_dump(graph))
+    command = ["support-impact", graph["id"], "argument.graph#B", "--root", str(argument_workspace)]
+    main(command)
+    assert capsys.readouterr().out.splitlines() == [
+        "C · C", "  blocked: joint (applies when R)", "  still available: independent",
+        "  unresolved: none recorded",
+    ]
+    kind = open_argument_unit_resolver(argument_workspace)
+    assert kind(Target(id=graph["id"], unit="joint")) is ArgumentUnitKind.REASONING
+    graph["reasonings"][1]["relation"] = "tests"
+    path.write_text(yaml.safe_dump(graph))
+    main(command)
+    output = capsys.readouterr().out
+    assert "D · D\n  blocked: next" in output
+    assert "independent (tests)" in output
+    graph["reasonings"][1]["premises"] = ["joint"]
+    path.write_text(yaml.safe_dump(graph))
+    with pytest.raises(SystemExit):
+        main(command)
+    assert "Unknown local claim" in capsys.readouterr().err
+
+
+def test_graph_failure_stops_at_the_branch(
+    argument_workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    proof_id = "derivation.branch"
+    proof = {
+        "_schema": "logismos:derivation@1", "id": proof_id, "type": "derivation",
+        "objects": [{"id": name, "reading": name} for name in ("basis", "end")],
+        "moves": [
+            {"id": "first", "kind": "deduction", "inputs": [], "outputs": ["basis"],
+             "warrant": {"source": "theorem", "error": "exact"}},
+            {"id": "last", "kind": "deduction", "inputs": ["basis"], "outputs": ["end"],
+             "warrant": {"source": "theorem", "error": "exact"}},
+        ],
+        "consequences": [{"id": "lemma", "from": "basis"}, {"id": "result", "from": "end"}],
+    }
+    (argument_workspace / "proof.yml").write_text(yaml.safe_dump(proof))
+
+    def endpoint(unit: str) -> dict:
+        return {"id": proof_id, "unit": unit}
+
+    graph = {
+        "_schema": GRAPH, "id": "argument.branch", "claims": [],
+        "reasonings": [
+            {"id": name, "relation": "supports", "premises": [endpoint(source)],
+             "conclusion": endpoint(output)}
+            for name, source, output in (
+                ("last", "basis", "end"), ("early", "basis", "lemma"), ("final", "end", "result"),
+            )
+        ],
+    }
+    (argument_workspace / "graph.yml").write_text(yaml.safe_dump(graph))
+    for rejected, affected in (("first", ["end", "lemma", "result"]), ("last", ["end", "result"])):
+        main(["support-impact", graph["id"], f"{proof_id}#{rejected}", "--root", str(argument_workspace)])
+        headers = [line for line in capsys.readouterr().out.splitlines() if not line.startswith(" ")]
+        assert headers == [f"{proof_id}#{unit}" for unit in affected]
+    main(["support-impact", graph["id"], "argument.branch#last", "--root", str(argument_workspace)])
+    output = capsys.readouterr().out
+    assert f"{proof_id}#result" in output
+    assert f"{proof_id}#lemma" not in output
+
+    graph["reasonings"][0]["conclusion"] = endpoint("last")
+    (argument_workspace / "graph.yml").write_text(yaml.safe_dump(graph))
+    with pytest.raises(SystemExit):
+        main(["support-impact", graph["id"], f"{proof_id}#first", "--root", str(argument_workspace)])
+    assert "must cite a proof object or result" in capsys.readouterr().err
 
 
 def test_premise_and_support_targets(argument_workspace: Path) -> None:
