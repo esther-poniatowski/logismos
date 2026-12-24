@@ -17,7 +17,7 @@ from .premises import RoleChoices, premise_reference, role_choices
 from .reconstruction import DERIVATION, DETAIL, GRAPH, reconstruct_derivation
 from .support_impact import (
     ArgumentRecord, ArgumentUnitKind, ClaimImpact, EvidenceRecord, _collect,
-    condition_references, report_support_impact, support_references,
+    condition_references, report_support_impact, support_references, validated_dependencies,
 )
 
 
@@ -36,6 +36,11 @@ class ArgumentWorkspace:
     derivations: Mapping[str, Sequence[DerivationRecord]]
     evidence: Mapping[str, Sequence[EvidenceRecord]] = field(default_factory=dict)
     roles: RoleChoices | None = None
+
+    def validate_references(self) -> tuple[Target, ...]:
+        """Check internal references and return targets for the consuming repository to resolve."""
+        _, _, external = validated_dependencies(self.arguments, self.derivations, self.evidence, self.roles)
+        return external
 
     def support_impact(self, failed: Target) -> tuple[ClaimImpact, ...]:
         """Trace a failed target and return effects on the selected argument."""
@@ -86,7 +91,11 @@ def load_derivation(root: Path, derivation: Target, *, config: Path | None = Non
     validator = _validators(repository.root, repository.schema_registry)
     contract, record = loaded
     _validate_record(address, record, validator(contract))
-    return record if contract == DERIVATION else _reconstruct(address, record, read, validator)
+    if contract == DETAIL:
+        return _reconstruct(address, record, read, validator)
+    assert address.repository is not None
+    derivation_routes({address.repository: [cast(DerivationRecord, record)]})
+    return record
 
 
 def _reconstruct(
@@ -103,7 +112,6 @@ def _reconstruct(
     _validate_record(graph_address, graph[1], graph_schema)
     proof = reconstruct_derivation(record, graph[1], address.repository, roles=role_choices(graph_schema.schema))
     _validate_record(address, proof, validator(DERIVATION))
-    derivation_routes({address.repository: [cast(DerivationRecord, proof)]})
     return proof
 
 

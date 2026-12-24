@@ -132,7 +132,9 @@ def _add_derivation(
         inputs = [dependency(item) for item in producer["inputs"]]
         if warrant := producer.get("warrant", {}).get("applies_because"):
             interpretation = interpretations.get(warrant)
-            if interpretation and dependency(interpretation["of"]) == target:
+            if interpretation is None:
+                raise ValueError(f"{target}: warrant.applies_because names no interpretation {warrant}.")
+            if dependency(interpretation["of"]) == target:
                 raise ValueError(f"{target}: a move's warrant cannot depend on the move itself.")
             inputs.append(unit(warrant))
         inputs.extend(unit(name) for name in producer.get("moves", []))

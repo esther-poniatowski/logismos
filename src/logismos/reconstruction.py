@@ -1,11 +1,11 @@
 """Reconstruct a derivation from its proof details and the linked argument graph."""
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from anagraphe_read import Target
 
-from .derivation_impact import Dependency
+from .derivation_impact import Dependency, DerivationRecord, derivation_routes
 from .premises import RoleChoices, premise_reference, premise_targets
 
 
@@ -114,4 +114,5 @@ def reconstruct_derivation(
             raise ValueError(f"{graph_id}#{key}: expected one source object and the named consequence.")
         results.append({**result, "from": inputs[0]})
     proof["consequences"] = results
+    derivation_routes({repository: [cast(DerivationRecord, proof)]})
     return proof

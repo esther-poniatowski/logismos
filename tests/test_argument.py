@@ -403,6 +403,31 @@ def test_graph_supplies_proof_dependencies(
         load_derivation(argument_workspace, Target(id=proof_id))
 
 
+@pytest.mark.parametrize("reference", ["missing-interpretation", "basis"])
+def test_warrant_requires_a_declared_interpretation(argument_workspace: Path, reference: str) -> None:
+    proof = {
+        "_schema": "logismos:derivation-detail@1", "type": "derivation", "id": "derivation.proof",
+        "argument": {"id": "argument.proof"},
+        "posits": [{"id": "start", "statement": "A."}],
+        "objects": [{"id": "basis", "reading": "B."}],
+        "moves": [{"id": "infer", "kind": "deduction", "warrant": {
+            "source": "theorem", "error": "exact", "applies_because": reference,
+        }}],
+        "consequences": [],
+    }
+    graph = {
+        "_schema": GRAPH, "id": "argument.proof", "claims": [],
+        "reasonings": [{"id": "infer", "relation": "supports",
+                        "premises": [{"premise": {"id": proof["id"], "unit": "start"}}],
+                        "conclusion": {"id": proof["id"], "unit": "basis"}}],
+    }
+    (argument_workspace / "proof.yml").write_text(yaml.safe_dump(proof))
+    (argument_workspace / "graph.yml").write_text(yaml.safe_dump(graph))
+    for reader, record in ((load_derivation, proof), (load_argument_workspace, graph)):
+        with pytest.raises(ValueError, match=f"infer.*applies_because.*{reference}"):
+            reader(argument_workspace, Target(id=record["id"]))
+
+
 def test_premise_and_support_targets(argument_workspace: Path) -> None:
     """Check a premise in another file and the same support before and after a reorder."""
     result = {

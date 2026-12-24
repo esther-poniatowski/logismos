@@ -216,36 +216,9 @@ def report_support_impact(
         If identifiers are ambiguous, a resolved reference names the wrong
         kind of unit, or the failed target names no supplied unit.
     """
-    posits = {
-        Target(repository, proof["id"], posit["id"])
-        for repository, records in (derivations or {}).items()
-        for proof in records
-        for posit in proof.get("posits", [])
-    }
-    claims, argument_targets = _collect(arguments, posits=posits, roles=roles)
-    routes, steps, consequences, derivation_records = derivation_routes(derivations or {})
-    evidence_records, observations = _evidence_targets(evidence or {})
-    record_targets = {target for target in argument_targets if target.unit is None}
-    if record_targets & (derivation_records | evidence_records) or derivation_records & evidence_records:
-        raise ValueError("Argument, derivation and evidence records must have distinct addresses")
-    failed_kind = argument_targets.get(failed)
-    if (failed_kind not in (ArgumentUnitKind.CLAIM, ArgumentUnitKind.SUPPORT, ArgumentUnitKind.REASONING)
-            and failed not in steps and failed not in observations and failed not in posits):
-        raise ValueError(
-            f"Failed target does not identify a supplied claim, support, reasoning, observation, assumption, or step: {failed}"
-        )
-    _validate_argument_references(
-        claims, argument_targets, derivation_records, set(routes), steps, consequences,
-        evidence_records, observations,
+    claims, dependencies, _ = validated_dependencies(
+        arguments, derivations or {}, evidence or {}, roles, failed=failed,
     )
-    routes.update(dict.fromkeys(observations, ((),)))
-    for step in steps:
-        for inputs in routes[step]:
-            for target in inputs:
-                kind = argument_targets.get(target)
-                if kind in (ArgumentUnitKind.SUPPORT, ArgumentUnitKind.REASONING):
-                    raise ValueError(f"{step}: derivation input {target} names a {kind.value}. Cite its claim.")
-    dependencies = _argument_routes(claims, routes, steps)
     baseline = _settle(dependencies)
     states = _settle(dependencies, failed)
     impacts = []
@@ -265,6 +238,60 @@ def report_support_impact(
                 tuple(support_states[_State.UNRESOLVED]),
             ))
     return tuple(impacts)
+
+
+def validated_dependencies(
+    arguments: Mapping[str, Sequence[ArgumentRecord]],
+    derivations: Mapping[str, Sequence[DerivationRecord]],
+    evidence: Mapping[str, Sequence[EvidenceRecord]],
+    roles: RoleChoices | None,
+    *,
+    failed: Target | None = None,
+) -> tuple[list[_Claim], _Routes, tuple[Target, ...]]:
+    """Check internal references and return targets that require another reader."""
+    posits = {
+        Target(repository, proof["id"], posit["id"])
+        for repository, records in (derivations).items()
+        for proof in records
+        for posit in proof.get("posits", [])
+    }
+    claims, argument_targets = _collect(arguments, posits=posits, roles=roles)
+    routes, steps, consequences, derivation_records = derivation_routes(derivations)
+    evidence_records, observations = _evidence_targets(evidence)
+    record_targets = {target for target in argument_targets if target.unit is None}
+    if record_targets & (derivation_records | evidence_records) or derivation_records & evidence_records:
+        raise ValueError("Argument, derivation and evidence records must have distinct addresses")
+    if failed is not None and (
+        argument_targets.get(failed) not in (
+            ArgumentUnitKind.CLAIM, ArgumentUnitKind.SUPPORT, ArgumentUnitKind.REASONING,
+        )
+        and failed not in steps and failed not in observations and failed not in posits
+    ):
+        raise ValueError(
+            f"Failed target does not identify a supplied claim, support, reasoning, observation, assumption, or step: {failed}"
+        )
+    _validate_argument_references(
+        claims, argument_targets, derivation_records, set(routes), steps, consequences,
+        evidence_records, observations,
+    )
+    routes.update(dict.fromkeys(observations, ((),)))
+    for step in steps:
+        for inputs in routes[step]:
+            for target in inputs:
+                kind = argument_targets.get(target)
+                if kind in (ArgumentUnitKind.SUPPORT, ArgumentUnitKind.REASONING):
+                    raise ValueError(f"{step}: derivation input {target} names a {kind.value}. Cite its claim.")
+    supplied = record_targets | derivation_records | evidence_records
+    external = dict.fromkeys(
+        target
+        for claim in claims
+        for target in (
+            claim.target, *claim.condition_sources,
+            *(t for support in claim.supports for _, t in support.references),
+        )
+        if target is not None and Target(target.repository, target.id) not in supplied
+    )
+    return claims, _argument_routes(claims, routes, steps), tuple(external)
 
 
 def _argument_routes(claims: Sequence[_Claim], proof: Routes, steps: set[Target]) -> _Routes:
