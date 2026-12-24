@@ -9,6 +9,7 @@ from typing import Literal, NotRequired, TypedDict
 from anagraphe_read import Target
 
 from .derivation_impact import DerivationRecord, Routes, derivation_routes
+from .premises import Premise, endpoint_target, premise_targets
 
 
 class SupportInput(TypedDict, total=False):
@@ -55,6 +56,7 @@ class ClaimRecord(TypedDict):
     """Fields used by the report in a schema-valid claim entry."""
 
     id: NotRequired[str]
+    kind: NotRequired[str]
     statement: str
     conditions: NotRequired[str | list[ClaimCondition]]
     supports: NotRequired[list[SupportRecord]]
@@ -65,7 +67,8 @@ class Reasoning(TypedDict):
 
     id: str
     relation: Literal["supports", "tests", "refutes"]
-    premises: list[str | dict[str, str]]
+    premises: list[Premise]
+    presentation: NotRequired[Literal["formal", "prose", "asserted"]]
     conclusion: str | dict[str, str]
     applies_when: NotRequired[str]
 
@@ -177,7 +180,7 @@ def report_support_impact(
     derivations: Mapping[str, Sequence[DerivationRecord]] | None = None,
     evidence: Mapping[str, Sequence[EvidenceRecord]] | None = None,
 ) -> tuple[ClaimImpact, ...]:
-    """Report which recorded routes a rejected claim, reasoning, support, or step affects.
+    """Report which recorded routes a rejected claim, reasoning, support, assumption, or step affects.
 
     Parameters
     ----------
@@ -185,7 +188,7 @@ def report_support_impact(
         Schema-valid argument records grouped by their Anagraphe repository IDs.
         The caller selects the revisions of the records.
     failed
-        The qualified target of a claim, support, reasoning, observation, or derivation step judged to fail.
+        The qualified target of a claim, support, reasoning, observation, proof assumption, or step judged to fail.
     derivations
         Schema-valid derivations grouped by repository.
     evidence
@@ -209,7 +212,13 @@ def report_support_impact(
         If identifiers are ambiguous, a resolved reference names the wrong
         kind of unit, or the failed target names no supplied unit.
     """
-    claims, argument_targets = _collect(arguments)
+    posits = {
+        Target(repository, proof["id"], posit["id"])
+        for repository, records in (derivations or {}).items()
+        for proof in records
+        for posit in proof.get("posits", [])
+    }
+    claims, argument_targets = _collect(arguments, posits=posits)
     routes, steps, consequences, derivation_records = derivation_routes(derivations or {})
     evidence_records, observations = _evidence_targets(evidence or {})
     record_targets = {target for target in argument_targets if target.unit is None}
@@ -217,9 +226,9 @@ def report_support_impact(
         raise ValueError("Argument, derivation and evidence records must have distinct addresses")
     failed_kind = argument_targets.get(failed)
     if (failed_kind not in (ArgumentUnitKind.CLAIM, ArgumentUnitKind.SUPPORT, ArgumentUnitKind.REASONING)
-            and failed not in steps and failed not in observations):
+            and failed not in steps and failed not in observations and failed not in posits):
         raise ValueError(
-            f"Failed target does not identify a supplied claim, support, reasoning, observation, or step: {failed}"
+            f"Failed target does not identify a supplied claim, support, reasoning, observation, assumption, or step: {failed}"
         )
     _validate_argument_references(
         claims, argument_targets, derivation_records, set(routes), steps, consequences,
@@ -374,8 +383,16 @@ def _evidence_targets(
 
 
 def _collect(
-    arguments: Mapping[str, Sequence[ArgumentRecord]],
+    arguments: Mapping[str, Sequence[ArgumentRecord]], *, posits: set[Target] | None = None,
 ) -> tuple[list[_Claim], dict[Target, ArgumentUnitKind]]:
+    kinds = {target: "posit" for target in posits or ()}
+    kinds.update({
+        Target(repository, record["id"], claim["id"]): claim["kind"]
+        for repository, records in arguments.items()
+        for record in records
+        for claim in record["claims"]
+        if "id" in claim and "kind" in claim
+    })
     claims = []
     units: dict[Target, ArgumentUnitKind] = {}
     for repository, records in arguments.items():
@@ -384,7 +401,7 @@ def _collect(
             address = Target.parse({"repository": repository, "id": record_id})
             _register(units, address, ArgumentUnitKind.RECORD)
             if "reasonings" in record:
-                claims.extend(_graph_conclusions(address, record, units))
+                claims.extend(_graph_conclusions(address, record, units, kinds))
                 continue
             for index, claim in enumerate(record["claims"]):
                 target = _unit(address, claim.get("id"), units, ArgumentUnitKind.CLAIM)
@@ -409,6 +426,7 @@ def _collect(
 
 def _graph_conclusions(
     address: Target, record: ArgumentRecord, units: dict[Target, ArgumentUnitKind],
+    kinds: Mapping[Target, str],
 ) -> list[_Claim]:
     """Group independent reasonings by conclusion, retaining each joint premise list."""
     statements = {}
@@ -416,13 +434,7 @@ def _graph_conclusions(
         target = _unit(address, claim["id"], units, ArgumentUnitKind.CLAIM)
         statements[target] = claim["statement"]
 
-    def endpoint(value: str | dict[str, str]) -> Target:
-        if isinstance(value, str):
-            target = Target(address.repository, address.id, value)
-            if target not in statements:
-                raise ValueError(f"Unknown local claim: {target}")
-            return target
-        target = Target.parse(value).normalized(address.repository)
+    def endpoint(target: Target) -> Target:
         if target.id == address.id and target.repository == address.repository and target not in statements:
             raise ValueError(f"Unknown local claim: {target}")
         return target
@@ -433,8 +445,9 @@ def _graph_conclusions(
         location = SupportLocation(
             target, position, reasoning.get("applies_when"), reasoning["relation"],
         )
-        premises = tuple(("endpoint", endpoint(value)) for value in reasoning["premises"])
-        conclusion = endpoint(reasoning["conclusion"])
+        targets = premise_targets(address, reasoning["id"], reasoning["premises"], kinds)
+        premises = tuple(("endpoint", endpoint(premise)) for premise in targets)
+        conclusion = endpoint(endpoint_target(address, reasoning["conclusion"]))
         by_conclusion[conclusion].append(_Support(location, premises, False))
     inputs = {
         target for supports in by_conclusion.values()

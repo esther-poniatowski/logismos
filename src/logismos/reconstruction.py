@@ -6,6 +6,7 @@ from typing import Any
 from anagraphe_read import Target
 
 from .derivation_impact import Dependency
+from .premises import premise_reference, premise_targets
 
 
 Record = Mapping[str, Any]
@@ -55,7 +56,11 @@ def reconstruct_derivation(detail: Record, graph: Record, repository: str) -> di
     if missing := required - edges.keys():
         raise ValueError(f"{graph_id}: missing reasonings for {proof_id}: {sorted(missing)}.")
     objects = {row["id"] for row in detail.get("objects", [])}
-    premises = objects | {row["id"] for row in detail.get("posits", [])}
+    posits = {row["id"] for row in detail.get("posits", [])}
+    premises = objects | posits
+    kinds = {Target(repository, proof_id, key): "posit" for key in posits}
+    kinds.update({Target(repository, proof_id, key): "object" for key in objects})
+    graph_target = Target(repository, graph_id)
 
     def endpoint(value: str | dict[str, str]) -> Dependency:
         if isinstance(value, str):
@@ -70,7 +75,8 @@ def reconstruct_derivation(detail: Record, graph: Record, repository: str) -> di
         row = edges[unit]
         if row["relation"] != "supports":
             raise ValueError(f"{graph_id}#{unit}: expected a supporting reasoning.")
-        inputs = [endpoint(value) for value in row["premises"]]
+        premise_targets(graph_target, unit, row["premises"], kinds)
+        inputs = [endpoint(premise_reference(value)) for value in row["premises"]]
         for value in inputs:
             if isinstance(value, str) and value not in premises:
                 raise ValueError(f"{graph_id}#{unit}: unknown proof premise {value}.")

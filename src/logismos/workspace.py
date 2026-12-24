@@ -13,6 +13,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
 from .derivation_impact import DerivationRecord, derivation_routes
+from .premises import premise_reference
 from .reconstruction import DERIVATION, DETAIL, GRAPH, reconstruct_derivation
 from .support_impact import (
     ArgumentRecord, ArgumentUnitKind, ClaimImpact, EvidenceRecord, _collect,
@@ -189,7 +190,10 @@ def _linked_records(
             arguments[address.repository].append(cast(ArgumentRecord, record))
             references = [
                 endpoint for reasoning in record["reasonings"]
-                for endpoint in (*reasoning["premises"], reasoning["conclusion"])
+                for endpoint in (
+                    *(premise_reference(item) for item in reasoning["premises"]),
+                    reasoning["conclusion"],
+                )
                 if isinstance(endpoint, dict)
             ]
         elif contract == _ARGUMENT:

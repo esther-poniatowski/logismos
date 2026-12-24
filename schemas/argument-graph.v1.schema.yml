@@ -107,11 +107,11 @@ properties:
         premises:
           type: array
           title: premises
-          description: Add the premises used together in this reasoning.
+          description: Add the premises used together. Use a local label or select a reference. Record its role or origin when relevant.
           minItems: 1
           uniqueItems: true
           items:
-            $ref: "#/$defs/endpoint"
+            $ref: "#/$defs/premise"
             title: premise
         conclusion:
           $ref: "#/$defs/endpoint"
@@ -124,6 +124,19 @@ properties:
             - numerical
             - empirical
             - explanatory
+        presentation:
+          title: presentation
+          description: How does the source present this inference?
+          oneOf:
+            - const: formal
+              title: formal proof
+              description: The source gives a proof step by step. Check each step and the result.
+            - const: prose
+              title: prose argument
+              description: The source argues in words. Check the transition for gaps.
+            - const: asserted
+              title: asserted inference
+              description: The source says the conclusion follows without explaining why.
         role:
           title: example role
           enum:
@@ -164,6 +177,40 @@ $defs:
   label:
     $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/unit-id
     title: label
+  premise:
+    oneOf:
+      - $ref: "#/$defs/label"
+        x-units: [claims]
+        title: local claim
+      - title: premise reference
+        type: object
+        additionalProperties: false
+        required: [premise]
+        properties:
+          premise:
+            $ref: "#/$defs/endpoint"
+            title: premise
+            description: Select the claim or recorded unit used here.
+          role:
+            title: role
+            description: How does this reasoning use the proposition?
+            oneOf:
+              - const: definition
+                title: definition
+                description: The proposition stipulates a meaning. Check whether it captures the intended concept.
+              - const: assumption
+                title: assumption
+                description: The reasoning takes this proposition as a starting point. Check its justification and scope.
+          origin:
+            title: origin
+            description: Who supplies this premise for this inference?
+            oneOf:
+              - const: stated
+                title: stated
+                description: The source states the premise. Cite the passage when known.
+              - const: supplied
+                title: supplied
+                description: The reconstruction supplies an unstated premise. Ask whether the source intended it.
   endpoint:
     oneOf:
       - $ref: "#/$defs/label"

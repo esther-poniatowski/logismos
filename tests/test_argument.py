@@ -106,6 +106,106 @@ def argument_workspace(tmp_path: Path) -> Path:
     return tmp_path
 
 
+@pytest.mark.parametrize("role", ["definition", "assumption"])
+@pytest.mark.parametrize("origin", ["stated", "supplied"])
+@pytest.mark.parametrize("presentation", ["formal", "prose", "asserted"])
+def test_premise_use_and_presentation_are_independent(
+    argument_workspace: Path, role: str, origin: str, presentation: str,
+) -> None:
+    """A premise can be used differently in another inference without copying the claim."""
+    graph = {
+        "_schema": GRAPH, "id": "argument.run",
+        "claims": [
+            {"id": "rule", "kind": "proposition", "statement": "Short runs last under ten seconds."},
+            {"id": "duration", "kind": "observation", "statement": "The run lasted nine seconds."},
+            {"id": "short", "kind": "proposition", "statement": "The run was short."},
+        ],
+        "reasonings": [{
+            "id": "classify", "relation": "supports", "method": "analytical",
+            "premises": [{"premise": "rule", "role": role, "origin": origin}, "duration"],
+            "conclusion": "short", "presentation": presentation,
+        }, {
+            "id": "alternate", "relation": "supports",
+            "premises": [{"premise": "duration", "origin": "stated"}], "conclusion": "short",
+        }],
+    }
+    path = argument_workspace / "graph.yml"
+    path.write_text(yaml.safe_dump(graph))
+    workspace = load_argument_workspace(argument_workspace, Target(id=graph["id"]))
+    assert workspace.arguments[workspace.argument.repository] == [graph]
+    impact, = workspace.support_impact(Target(id=graph["id"], unit="rule"))
+    assert [row.target.unit for row in impact.lost] == ["classify"]
+    assert [row.target.unit for row in impact.available] == ["alternate"]
+    graph["reasonings"][0]["premises"].append({"premise": {"id": graph["id"], "unit": "rule"}})
+    path.write_text(yaml.safe_dump(graph))
+    with pytest.raises(ValueError, match="duplicate premise"):
+        workspace = load_argument_workspace(argument_workspace, Target(id=graph["id"]))
+        workspace.support_impact(Target(id=graph["id"], unit="rule"))
+
+
+@pytest.mark.parametrize("premise", [
+    {"id": "argument.example", "unit": "A"}, {"premise": "A", "role": "witness"},
+    {"premise": "A", "origin": "implicit"}, {"premise": "A", "origin": "stated", "verdict": "met"},
+    {"role": "definition"}, {"premise": {"id": "argument.other"}, "origin": "stated"},
+])
+def test_invalid_annotations_do_not_pass_as_references(argument_workspace: Path, premise: dict) -> None:
+    graph = {
+        "_schema": GRAPH, "id": "argument.example",
+        "claims": [{"id": name, "kind": "proposition", "statement": name} for name in "AB"],
+        "reasonings": [{"id": "link", "relation": "supports", "premises": [premise], "conclusion": "B"}],
+    }
+    (argument_workspace / "graph.yml").write_text(yaml.safe_dump(graph))
+    with pytest.raises(ValueError, match="premises"):
+        load_argument_workspace(argument_workspace, Target(id=graph["id"]))
+
+
+def test_annotated_reference_resolves_its_claim_kind(argument_workspace: Path) -> None:
+    source = {
+        "_schema": GRAPH, "id": "argument.source",
+        "claims": [{"id": "seen", "kind": "observation", "statement": "The light flashed."}],
+        "reasonings": [],
+    }
+    premise = {"premise": {"id": source["id"], "unit": "seen"}, "origin": "stated"}
+    graph = {
+        "_schema": GRAPH, "id": "argument.result-graph",
+        "claims": [{"id": "signal", "kind": "proposition", "statement": "A signal was sent."}],
+        "reasonings": [{"id": "infer", "relation": "supports", "premises": [premise], "conclusion": "signal"}],
+    }
+    (argument_workspace / "source.yml").write_text(yaml.safe_dump(source))
+    path = argument_workspace / "graph.yml"
+    path.write_text(yaml.safe_dump(graph))
+    failed = Target(id=source["id"], unit="seen")
+    workspace = load_argument_workspace(argument_workspace, Target(id=graph["id"]))
+    assert [item.claim.unit for item in workspace.support_impact(failed)] == ["signal"]
+    premise["role"] = "definition"
+    path.write_text(yaml.safe_dump(graph))
+    with pytest.raises(ValueError, match="not a proposition"):
+        workspace = load_argument_workspace(argument_workspace, Target(id=graph["id"]))
+        workspace.support_impact(failed)
+
+
+def test_the_same_premise_can_change_role_and_origin_between_reasonings(
+    argument_workspace: Path,
+) -> None:
+    graph = {
+        "_schema": GRAPH, "id": "argument.threshold",
+        "claims": [{"id": name, "kind": "proposition", "statement": name} for name in "ABC"],
+        "reasonings": [
+            {"id": "first", "relation": "supports", "premises": [
+                {"premise": "A", "role": "definition", "origin": "stated"}
+            ], "conclusion": "B", "presentation": "formal"},
+            {"id": "second", "relation": "supports", "premises": [
+                {"premise": "A", "role": "assumption", "origin": "supplied"}
+            ], "conclusion": "C", "presentation": "prose"},
+        ],
+    }
+    (argument_workspace / "graph.yml").write_text(yaml.safe_dump(graph))
+    workspace = load_argument_workspace(argument_workspace, Target(id=graph["id"]))
+    assert workspace.arguments[workspace.argument.repository] == [graph]
+    assert [row.claim.unit for row in workspace.support_impact(Target(id=graph["id"], unit="A"))] == ["B", "C"]
+    assert [row.claim.unit for row in workspace.support_impact(Target(id=graph["id"], unit="first"))] == ["B"]
+
+
 def test_graph_joint_premises_and_independent_support(
     argument_workspace: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -165,7 +265,7 @@ def test_graph_failure_stops_at_the_branch(
     graph = {
         "_schema": GRAPH, "id": "argument.branch", "claims": [],
         "reasonings": [
-            {"id": name, "relation": "supports", "premises": [endpoint(source)],
+            {"id": name, "relation": "supports", "premises": [{"premise": endpoint(source)}],
              "conclusion": endpoint(output)}
             for name, source, output in (
                 ("last", "basis", "end"), ("early", "basis", "lemma"), ("final", "end", "result"),
@@ -213,7 +313,7 @@ def test_graph_supplies_proof_dependencies(
     graph = {
         "_schema": GRAPH, "id": graph_id, "claims": [],
         "reasonings": [
-            {"id": key, "relation": "supports", "premises": [endpoint(before)],
+            {"id": key, "relation": "supports", "premises": [{"premise": endpoint(before)}],
              "conclusion": endpoint(after)}
             for key, before, after in (
                 ("first", "assumption", "basis"), ("last", "basis", "end"),
@@ -221,7 +321,11 @@ def test_graph_supplies_proof_dependencies(
             )
         ],
     }
-    graph["reasonings"][1].update(applies_when="R", justification="Limit rule.")
+    graph["reasonings"][0]["premises"] = [
+        {"premise": endpoint("assumption"), "origin": "supplied", "role": "assumption"}
+    ]
+    graph["reasonings"][0]["presentation"] = "formal"
+    graph["reasonings"][1].update(applies_when="R", justification="Limit rule.", presentation="prose")
     detail_path = argument_workspace / "proof.yml"
     graph_path = argument_workspace / "graph.yml"
     detail_path.write_text(yaml.safe_dump(detail))
@@ -237,6 +341,9 @@ def test_graph_supplies_proof_dependencies(
     output = capsys.readouterr().out
     assert f"{proof_id}#result" in output and f"{proof_id}#lemma" not in output
     assert "blocked: last (applies when R)" in output
+    main(["support-impact", graph_id, f"{proof_id}#assumption", "--root", str(argument_workspace)])
+    affected = capsys.readouterr().out
+    assert f"{proof_id}#lemma" in affected and f"{proof_id}#result" in affected
 
     for field in ("inputs", "outputs"):
         duplicate = deepcopy(detail)
