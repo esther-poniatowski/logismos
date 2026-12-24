@@ -1,0 +1,175 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: https://github.com/esther-poniatowski/logismos/schemas/argument-graph.v1.schema.yml
+title: Argument graph
+type: object
+x-identifier: id
+additionalProperties: false
+required:
+  - _schema
+  - id
+  - claims
+  - reasonings
+properties:
+  _schema:
+    const: logismos:argument-graph@1
+  id:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/record-id
+    title: label
+    description: Enter the label used to cite this argument.
+  claims:
+    type: array
+    title: claims
+    x-kind: records
+    default: []
+    items:
+      type: object
+      x-identifier: id
+      additionalProperties: false
+      required:
+        - id
+        - kind
+        - statement
+      properties:
+        id:
+          $ref: "#/$defs/label"
+        kind:
+          title: kind
+          enum:
+            - proposition
+            - observation
+            - measurement
+            - construction
+        statement:
+          type: string
+          title: statement
+          x-kind: markdown
+          pattern: \S
+          description: State the claim once, where it can be cited.
+        scope:
+          type: string
+          title: scope
+          x-kind: markdown-line
+          pattern: \S
+          description: State the cases the claim itself covers.
+        source:
+          type: string
+          title: source
+          x-kind: markdown-line
+          pattern: \S
+          description: Give the source and location when known.
+        quantity:
+          type: string
+          title: quantity
+          pattern: \S
+        value:
+          type: number
+          title: value
+        unit:
+          type: string
+          title: unit
+          pattern: \S
+      if:
+        properties:
+          kind:
+            const: measurement
+      then:
+        required:
+          - quantity
+          - value
+          - unit
+      else:
+        properties:
+          quantity: false
+          value: false
+          unit: false
+  reasonings:
+    type: array
+    title: reasonings
+    default: []
+    items:
+      type: object
+      x-identifier: id
+      additionalProperties: false
+      required:
+        - id
+        - relation
+        - premises
+        - conclusion
+      properties:
+        id:
+          $ref: "#/$defs/label"
+        relation:
+          title: relation
+          enum:
+            - supports
+            - tests
+            - refutes
+        premises:
+          type: array
+          title: premises
+          description: Add the premises used together in this reasoning.
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: "#/$defs/endpoint"
+            title: premise
+        conclusion:
+          $ref: "#/$defs/endpoint"
+          title: conclusion
+          description: Select the claim or recorded result that this reasoning concerns.
+        method:
+          title: method
+          enum:
+            - analytical
+            - numerical
+            - empirical
+            - explanatory
+        role:
+          title: example role
+          enum:
+            - counterexample
+            - witness
+            - boundary-case
+          description: State how an example is used in this reasoning.
+        justification:
+          type: string
+          title: justification
+          x-kind: markdown
+          pattern: \S
+          description: Explain how the premises bear on the conclusion.
+        applies_when:
+          type: string
+          title: applies when
+          x-kind: markdown-line
+          pattern: \S
+          description: State any condition that limits this reasoning.
+    x-kind: records
+x-rules:
+  - check: required-when
+    field: claims[*].quantity
+    when:
+      field: claims[*].kind
+      equals: measurement
+  - check: required-when
+    field: claims[*].value
+    when:
+      field: claims[*].kind
+      equals: measurement
+  - check: required-when
+    field: claims[*].unit
+    when:
+      field: claims[*].kind
+      equals: measurement
+$defs:
+  label:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/unit-id
+    title: label
+  endpoint:
+    oneOf:
+      - $ref: "#/$defs/label"
+        x-units:
+          - claims
+      - $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/target
+        required:
+          - id
+          - unit
