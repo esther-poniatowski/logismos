@@ -6,6 +6,8 @@ from typing import NamedTuple, NotRequired, TypedDict
 
 from anagraphe_read import Target
 
+from .proof_references import check_local_references
+
 
 class Identified(TypedDict):
     """A unit addressable by its identifier."""
@@ -153,6 +155,7 @@ def _add_derivation(
             raise ValueError(f"Duplicate derivation unit: {target}")
         routes[target] = alternatives
 
+    check_local_references(address, derivation)
     sources: dict[str, list[tuple[Target, ...]]] = {
         obj["id"]: [] for obj in derivation.get("objects", [])
     }
@@ -168,10 +171,7 @@ def _add_derivation(
         target = unit(producer["id"])
         inputs = [dependency(item) for item in producer["inputs"]]
         if warrant := producer.get("warrant", {}).get("applies_because"):
-            interpretation = interpretations.get(warrant)
-            if interpretation is None:
-                raise ValueError(f"{target}: warrant.applies_because names no interpretation {warrant}.")
-            if dependency(interpretation["of"]) == target:
+            if dependency(interpretations[warrant]["of"]) == target:
                 raise ValueError(f"{target}: a move's warrant cannot depend on the move itself.")
             inputs.append(unit(warrant))
         inputs.extend(unit(name) for name in producer.get("moves", []))
@@ -207,10 +207,6 @@ def _check_posit_scopes(
     if not scopes:
         return
     segments = {segment["id"]: segment for segment in derivation.get("segments", [])}
-    for posit, scope in scopes.items():
-        if scope not in segments:
-            raise ValueError(f"{address}: posit {posit} names unknown segment {scope}.")
-
     def ancestry(segment: str) -> set[str]:
         parents = set()
         while segment in segments:

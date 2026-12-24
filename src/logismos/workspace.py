@@ -14,6 +14,7 @@ from referencing import Registry, Resource
 
 from .derivation_impact import DerivationRecord, derivation_routes
 from .premises import RoleChoices, premise_reference, role_choices
+from .proof_references import check_local_references
 from .reconstruction import DERIVATION, DETAIL, GRAPH, reconstruct_derivation
 from .support_impact import (
     ArgumentRecord, ArgumentUnitKind, ClaimImpact, EvidenceRecord, _collect,
@@ -200,6 +201,8 @@ def _linked_records(
         if contract == DETAIL:
             pending.append(Target(address.repository, record["argument"]["id"]))
             record = _reconstruct(address, record, read, validator)
+        elif contract == DERIVATION:
+            check_local_references(address, record)
         if contract == GRAPH:
             arguments[address.repository].append(cast(ArgumentRecord, record))
             references = [

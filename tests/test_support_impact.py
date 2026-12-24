@@ -5,6 +5,75 @@ from anagraphe_read import Target
 from logismos import DependencyGraph, derivation_routes, report_support_impact
 
 
+@pytest.mark.parametrize("path", [
+    ("slots", 0, "introduced_by"),
+    ("posits", 0, "within"),
+    ("moves", 0, "inputs", 0),
+    ("moves", 0, "outputs", 0),
+    ("moves", 0, "binds", 0),
+    ("moves", 0, "warrant", "applies_because"),
+    ("interpretations", 0, "of"),
+    ("interpretations", 0, "grounds", 0),
+    ("segments", 0, "moves", 0),
+    ("segments", 0, "inputs", 0),
+    ("segments", 0, "outputs", 0),
+    ("segments", 0, "within"),
+    ("consequences", 0, "from"),
+    ("consequences", 0, "answers"),
+    ("consequences", 0, "principle"),
+])
+def test_local_proof_references_require_the_declared_kind(path: tuple[str | int, ...]) -> None:
+    proof = {
+        "id": "derivation.example",
+        "sought": {"id": "goal"},
+        "subordinate": [{"id": "subgoal"}],
+        "objects": [{"id": "basis"}, {"id": "x"}],
+        "posits": [{"id": "start", "within": "part"}],
+        "slots": [{"symbol": "a", "introduced_by": "start"}],
+        "moves": [{"id": "step", "inputs": ["start"], "outputs": ["x"], "binds": ["a"],
+                   "warrant": {"applies_because": "reading"}}],
+        "interpretations": [{"id": "reading", "of": "basis", "grounds": ["a"]}],
+        "segments": [
+            {"id": "part", "moves": ["step"], "inputs": ["start"], "outputs": ["x"],
+             "within": "parent"},
+            {"id": "parent", "moves": [], "inputs": [], "outputs": []},
+        ],
+        "consequences": [{"id": "result", "from": "x", "answers": "subgoal", "principle": "reading"}],
+    }
+    derivation_routes({"study": [proof]})
+    parent = proof
+    for key in path[:-1]:
+        parent = parent[key]
+    # The interpretation itself is a declared unit of the wrong kind everywhere
+    # except the two fields that cite interpretations.
+    wrong_kind = "start" if path[-1] in ("applies_because", "principle") else "reading"
+    for label in ("missing", wrong_kind):
+        parent[path[-1]] = label
+        with pytest.raises(ValueError, match=f"names '{label}', expected a unit of"):
+            derivation_routes({"study": [proof]})
+
+
+def test_qualified_proof_references_respect_record_and_repository_identity() -> None:
+    proof = {
+        "id": "derivation.example",
+        "objects": [{"id": "x"}],
+        "interpretations": [{
+            "id": "reading",
+            "of": {"id": "derivation.example", "unit": "x"},
+            "grounds": [
+                {"repository": "other", "id": "derivation.example", "unit": "remote"},
+                {"id": "model.example", "unit": "law"},
+            ],
+        }],
+    }
+    graph = derivation_routes({"study": [proof]})
+    assert graph.routes[Target("study", proof["id"], "reading")] == ((
+        Target("study", proof["id"], "x"),
+        Target("other", proof["id"], "remote"),
+        Target("study", "model.example", "law"),
+    ),)
+
+
 def test_public_graph_preserves_joint_inputs_and_alternative_producers() -> None:
     proof = {
         "id": "derivation.example",

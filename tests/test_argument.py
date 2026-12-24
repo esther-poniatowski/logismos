@@ -331,6 +331,29 @@ def test_graph_failure_stops_at_the_branch(
     assert "must cite a proof object or result" in capsys.readouterr().err
 
 
+def test_workspace_checks_references_in_complete_proofs(argument_workspace: Path) -> None:
+    proof = {
+        "_schema": "logismos:derivation@1", "id": "derivation.proof", "type": "derivation",
+        "objects": [{"id": "basis", "reading": "B."}],
+        "moves": [{"id": "infer", "kind": "deduction", "inputs": [], "outputs": ["basis"],
+                   "warrant": {"source": "theorem", "error": "exact"}}],
+        "interpretations": [{
+            "id": "reading", "of": "missing-object", "kind": "structural", "reading": "B is symmetric.",
+        }],
+        "consequences": [],
+    }
+    graph = {
+        "_schema": GRAPH, "id": "argument.proof",
+        "claims": [{"id": "A", "kind": "proposition", "statement": "A."}],
+        "reasonings": [{"id": "infer", "relation": "supports", "premises": ["A"],
+                        "conclusion": {"id": proof["id"], "unit": "basis"}}],
+    }
+    (argument_workspace / "proof.yml").write_text(yaml.safe_dump(proof))
+    (argument_workspace / "graph.yml").write_text(yaml.safe_dump(graph))
+    with pytest.raises(ValueError, match=r"interpretations\[0\]\.of.*missing-object"):
+        load_argument_workspace(argument_workspace, Target(id=graph["id"]))
+
+
 def test_graph_supplies_proof_dependencies(
     argument_workspace: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -401,6 +424,40 @@ def test_graph_supplies_proof_dependencies(
     graph_path.unlink()
     with pytest.raises(ValueError, match="argument graph .* unavailable"):
         load_derivation(argument_workspace, Target(id=proof_id))
+
+
+@pytest.mark.parametrize("reference", [
+    "missing-object",
+    {"id": "derivation.proof", "unit": "missing-object"},
+    {"repository": "review-fixture", "id": "derivation.proof", "unit": "missing-object"},
+])
+def test_interpretation_must_name_a_declared_local_unit(
+    argument_workspace: Path, reference: str | dict[str, str],
+) -> None:
+    proof = {
+        "_schema": "logismos:derivation-detail@1", "type": "derivation", "id": "derivation.proof",
+        "argument": {"id": "argument.proof"},
+        "posits": [{"id": "start", "statement": "A."}],
+        "objects": [{"id": "basis", "reading": "B."}],
+        "interpretations": [{
+            "id": "hessian-symmetric", "of": reference, "kind": "structural", "reading": "B is symmetric.",
+        }],
+        "moves": [{"id": "infer", "kind": "deduction", "warrant": {
+            "source": "theorem", "error": "exact", "applies_because": "hessian-symmetric",
+        }}],
+        "consequences": [],
+    }
+    graph = {
+        "_schema": GRAPH, "id": "argument.proof", "claims": [],
+        "reasonings": [{"id": "infer", "relation": "supports",
+                        "premises": [{"premise": {"id": proof["id"], "unit": "start"}}],
+                        "conclusion": {"id": proof["id"], "unit": "basis"}}],
+    }
+    (argument_workspace / "proof.yml").write_text(yaml.safe_dump(proof))
+    (argument_workspace / "graph.yml").write_text(yaml.safe_dump(graph))
+    for reader, record in ((load_derivation, proof), (load_argument_workspace, graph)):
+        with pytest.raises(ValueError, match=r"interpretations\[0\]\.of.*missing-object"):
+            reader(argument_workspace, Target(id=record["id"]))
 
 
 @pytest.mark.parametrize("reference", ["missing-interpretation", "basis"])
