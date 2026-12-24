@@ -9,7 +9,7 @@ import pytest
 import yaml
 from anagraphe_read import ADDRESSING_ID, Target, addressing_schema
 from logismos.cli import main
-from logismos.workspace import load_argument_workspace, open_argument_unit_resolver
+from logismos.workspace import load_argument_workspace, load_derivation, open_argument_unit_resolver
 from logismos import ArgumentUnitKind
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
@@ -55,6 +55,8 @@ def argument_workspace(tmp_path: Path) -> Path:
     (schema_path / schema.name).write_bytes(schema.read_bytes())
     derivation = ROOT / "schemas/derivation.v1.schema.yml"
     (schema_path / derivation.name).write_bytes(derivation.read_bytes())
+    detail = ROOT / "schemas/derivation-detail.v1.schema.yml"
+    (schema_path / detail.name).write_bytes(detail.read_bytes())
     graph = ROOT / "schemas/argument-graph.v1.schema.yml"
     (schema_path / graph.name).write_bytes(graph.read_bytes())
 
@@ -80,11 +82,13 @@ def argument_workspace(tmp_path: Path) -> Path:
             CONTRACT: f"schemas/{schema.name}",
             GRAPH: f"schemas/{graph.name}",
             "logismos:derivation@1": f"schemas/{derivation.name}",
+            "logismos:derivation-detail@1": f"schemas/{detail.name}",
             "test:review@1": "schemas/review.schema.yml",
         },
         "exports": [],
         "resources": {
             ADDRESSING_ID: "schemas/addressing.schema.yml",
+            yaml.safe_load(derivation.read_text())["$id"]: f"schemas/{derivation.name}",
             observation["$id"]: "schemas/observation.v1.schema.yml",
         },
     })
@@ -183,6 +187,71 @@ def test_graph_failure_stops_at_the_branch(
     with pytest.raises(SystemExit):
         main(["support-impact", graph["id"], f"{proof_id}#first", "--root", str(argument_workspace)])
     assert "must cite a proof object or result" in capsys.readouterr().err
+
+
+def test_graph_supplies_proof_dependencies(
+    argument_workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    proof_id = "derivation.graph"
+    graph_id = "argument.graph"
+    detail = {
+        "_schema": "logismos:derivation-detail@1", "type": "derivation", "id": proof_id,
+        "argument": {"id": graph_id},
+        "objects": [{"id": name, "reading": name} for name in ("basis", "end")],
+        "posits": [{"id": "assumption", "statement": "A."}],
+        "moves": [
+            {"id": "first", "kind": "deduction", "warrant": {"source": "theorem", "error": "exact"}},
+            {"id": "last", "kind": "limit", "warrant": {"source": "approximation", "error": "controlled"}},
+        ],
+        "segments": [{"id": "group", "moves": ["first", "last"]}],
+        "consequences": [{"id": "lemma"}, {"id": "result"}],
+    }
+
+    def endpoint(unit: str) -> dict:
+        return {"id": proof_id, "unit": unit}
+
+    graph = {
+        "_schema": GRAPH, "id": graph_id, "claims": [],
+        "reasonings": [
+            {"id": key, "relation": "supports", "premises": [endpoint(before)],
+             "conclusion": endpoint(after)}
+            for key, before, after in (
+                ("first", "assumption", "basis"), ("last", "basis", "end"),
+                ("lemma", "basis", "lemma"), ("result", "end", "result"),
+            )
+        ],
+    }
+    graph["reasonings"][1].update(applies_when="R", justification="Limit rule.")
+    detail_path = argument_workspace / "proof.yml"
+    graph_path = argument_workspace / "graph.yml"
+    detail_path.write_text(yaml.safe_dump(detail))
+    graph_path.write_text(yaml.safe_dump(graph))
+    loaded = load_derivation(argument_workspace, Target(id=proof_id))
+    assert loaded["segments"][0]["inputs"] == ["assumption"]
+    assert loaded["segments"][0]["outputs"] == ["end"]
+    assert loaded["moves"][1]["warrant"]["regime"] == "R"
+    assert loaded["moves"][1]["warrant"]["cites"] == "Limit rule."
+    assert loaded["consequences"][0]["from"] == "basis"
+    assert yaml.safe_load(detail_path.read_text()) == detail
+    main(["support-impact", graph_id, f"{proof_id}#last", "--root", str(argument_workspace)])
+    output = capsys.readouterr().out
+    assert f"{proof_id}#result" in output and f"{proof_id}#lemma" not in output
+    assert "blocked: last (applies when R)" in output
+
+    for field in ("inputs", "outputs"):
+        duplicate = deepcopy(detail)
+        duplicate["moves"][0][field] = ["basis"]
+        detail_path.write_text(yaml.safe_dump(duplicate))
+        with pytest.raises(ValueError, match=field):
+            load_argument_workspace(argument_workspace, Target(id=graph_id))
+    detail_path.write_text(yaml.safe_dump(detail))
+    del graph["reasonings"][1]["applies_when"]
+    graph_path.write_text(yaml.safe_dump(graph))
+    with pytest.raises(ValueError, match="requires applies_when"):
+        load_derivation(argument_workspace, Target(id=proof_id))
+    graph_path.unlink()
+    with pytest.raises(ValueError, match="argument graph .* unavailable"):
+        load_derivation(argument_workspace, Target(id=proof_id))
 
 
 def test_premise_and_support_targets(argument_workspace: Path) -> None:

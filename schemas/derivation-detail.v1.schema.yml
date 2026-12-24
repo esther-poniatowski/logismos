@@ -1,0 +1,77 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: https://github.com/esther-poniatowski/logismos/schemas/derivation-detail.v1.schema.yml
+title: Derivation details
+description: Record the proof details and cite the argument graph that supplies the links.
+type: object
+additionalProperties: false
+required: [_schema, id, type, argument, moves, consequences]
+x-identifier: id
+properties:
+  _schema: {const: 'logismos:derivation-detail@1'}
+  id: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/id'}
+  type: {const: derivation}
+  argument:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/target
+    title: argument graph
+    description: Select the local graph whose reasonings name these steps and consequences.
+    x-target-contract: ['logismos:argument-graph@1']
+    required: [id]
+    properties:
+      repository: false
+      unit: false
+  title: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/title'}
+  sought: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/sought'}
+  subordinate: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/subordinate'}
+  slots: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/slots'}
+  objects: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/objects'}
+  posits: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/posits'}
+  interpretations: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/interpretations'}
+  moves:
+    title: proof steps
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [id, kind, warrant]
+      x-identifier: id
+      properties:
+        id:
+          $ref: https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/moves/items/properties/id
+          description: Use the label of the reasoning that produces this step's output.
+        kind: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/moves/items/properties/kind'}
+        binds: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/moves/items/properties/binds'}
+        warrant:
+          title: warrant
+          type: object
+          additionalProperties: false
+          required: [source, error]
+          properties:
+            source: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/moves/items/properties/warrant/properties/source'}
+            error: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/moves/items/properties/warrant/properties/error'}
+            applies_because: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/moves/items/properties/warrant/properties/applies_because'}
+  segments:
+    title: segments
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [id, moves]
+      x-identifier: id
+      properties:
+        id: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/segments/items/properties/id'}
+        moves: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/segments/items/properties/moves'}
+        within: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/segments/items/properties/within'}
+  consequences:
+    title: derived results
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required: [id]
+      x-identifier: id
+      properties:
+        id:
+          $ref: https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/consequences/items/properties/id
+          description: Use the label of the reasoning that concludes this result.
+        answers: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/consequences/items/properties/answers'}
+        principle: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/consequences/items/properties/principle'}

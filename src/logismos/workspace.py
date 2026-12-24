@@ -12,7 +12,8 @@ from anagraphe_read import ADDRESSING_ID, Outcome, Repository, Target, addressin
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
-from .derivation_impact import DerivationRecord
+from .derivation_impact import DerivationRecord, derivation_routes
+from .reconstruction import DERIVATION, DETAIL, GRAPH, reconstruct_derivation
 from .support_impact import (
     ArgumentRecord, ArgumentUnitKind, ClaimImpact, EvidenceRecord, _collect,
     condition_references, report_support_impact, support_references,
@@ -20,10 +21,8 @@ from .support_impact import (
 
 
 _ARGUMENT = "logismos:argument@1"
-_GRAPH = "logismos:argument-graph@1"
-_DERIVATION = "logismos:derivation@1"
 _EVIDENCE = "logismos:evidence@1"
-_CONTRACTS = (_ARGUMENT, _GRAPH, _DERIVATION, _EVIDENCE)
+_CONTRACTS = (_ARGUMENT, GRAPH, DERIVATION, DETAIL, _EVIDENCE)
 _OBSERVATION_SCHEMA = "https://github.com/esther-poniatowski/logismos/schemas/observation.v1.schema.yml"
 
 
@@ -59,14 +58,47 @@ def load_argument_workspace(
     if argument.repository != repository_id or argument.id is None or argument.unit is not None:
         raise ValueError("Select an argument record in the current repository.")
 
-    read = _record_reader(repository)
+    read = cache(_record_reader(repository))
     selected = read(argument)
-    if selected is None or selected[0] not in (_ARGUMENT, _GRAPH):
+    if selected is None or selected[0] not in (_ARGUMENT, GRAPH):
         raise ValueError(f"Argument {argument.id} is unavailable.")
     arguments, derivations, evidence = _linked_records(
         argument, read, _validators(repository.root, repository.schema_registry)
     )
     return ArgumentWorkspace(argument, arguments, derivations, evidence)
+
+
+def load_derivation(root: Path, derivation: Target, *, config: Path | None = None) -> Mapping[str, Any]:
+    """Load a proof by its record address, reconstructing graph-backed details in memory."""
+    repository = open_repository(root, config=config)
+    address = derivation.normalized(repository.identity.id)
+    if address.id is None or address.unit is not None:
+        raise ValueError("Select a derivation record.")
+    read = _record_reader(repository)
+    loaded = read(address)
+    if loaded is None or loaded[0] not in (DERIVATION, DETAIL):
+        raise ValueError(f"Derivation {address} is unavailable.")
+    validator = _validators(repository.root, repository.schema_registry)
+    contract, record = loaded
+    _validate_record(address, record, validator(contract))
+    return record if contract == DERIVATION else _reconstruct(address, record, read, validator)
+
+
+def _reconstruct(
+    address: Target, record: Mapping[str, Any],
+    read: Callable[[Target], tuple[str, Mapping[str, Any]] | None],
+    validator: Callable[[str], Draft202012Validator],
+) -> Mapping[str, Any]:
+    assert address.repository is not None
+    graph_address = Target.parse(record["argument"]).normalized(address.repository)
+    graph = read(graph_address)
+    if graph is None or graph[0] != GRAPH:
+        raise ValueError(f"{address}: argument graph {graph_address} is unavailable.")
+    _validate_record(graph_address, graph[1], validator(GRAPH))
+    proof = reconstruct_derivation(record, graph[1], address.repository)
+    _validate_record(address, proof, validator(DERIVATION))
+    derivation_routes({address.repository: [cast(DerivationRecord, proof)]})
+    return proof
 
 
 def open_argument_unit_resolver(
@@ -84,7 +116,7 @@ def open_argument_unit_resolver(
     @cache
     def units(address: Target) -> dict[Target, ArgumentUnitKind]:
         loaded = read(address)
-        if loaded is None or loaded[0] not in (_ARGUMENT, _GRAPH):
+        if loaded is None or loaded[0] not in (_ARGUMENT, GRAPH):
             return {}
         record = loaded[1]
         _validate_record(address, record, validator(loaded[0]))
@@ -150,7 +182,10 @@ def _linked_records(
         contract, record = loaded
         assert address.repository is not None
         _validate_record(address, record, validator(contract))
-        if contract == _GRAPH:
+        if contract == DETAIL:
+            pending.append(Target(address.repository, record["argument"]["id"]))
+            record = _reconstruct(address, record, read, validator)
+        if contract == GRAPH:
             arguments[address.repository].append(cast(ArgumentRecord, record))
             references = [
                 endpoint for reasoning in record["reasonings"]
@@ -169,7 +204,7 @@ def _linked_records(
                 reference for claim in argument_record["claims"]
                 for reference in condition_references(claim)
             )
-        elif contract == _DERIVATION:
+        elif contract in (DERIVATION, DETAIL):
             derivations[address.repository].append(cast(DerivationRecord, record))
             references = [
                 value for section in ("moves", "segments") for step in record.get(section, [])
@@ -217,6 +252,9 @@ def _validators(
         try:
             schema = yaml.safe_load((root / index[contract]).read_text(encoding="utf-8"))
             registry_resources = resources
+            if contract == DETAIL:
+                proof = yaml.safe_load((root / index[DERIVATION]).read_text(encoding="utf-8"))
+                registry_resources = resources.with_resource(proof["$id"], Resource.from_contents(proof))
             if contract in (_ARGUMENT, _EVIDENCE):
                 observation = root / registry["resources"][_OBSERVATION_SCHEMA]
                 registry_resources = resources.with_resource(
