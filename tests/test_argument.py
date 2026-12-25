@@ -410,6 +410,27 @@ def test_graph_supplies_proof_dependencies(
     affected = capsys.readouterr().out
     assert f"{proof_id}#lemma" in affected and f"{proof_id}#result" in affected
 
+    brief = {
+        **BASE,
+        "claims": [{
+            "id": "conclusion", "statement": "The limit follows.",
+            "supports": [{"id": "proof", "inputs": [{"result": endpoint("result")}]}],
+        }],
+    }
+    brief_path = argument_workspace / "brief.yml"
+    brief_path.write_text(yaml.safe_dump(brief))
+    workspace = load_argument_workspace(argument_workspace, Target(id=brief["id"]))
+    assert not workspace.validate_references()
+    (impact,) = workspace.support_impact(Target(id=proof_id, unit="last"))
+    assert impact.claim.unit == "conclusion"
+    assert impact.lost[0].target.unit == "proof"
+    checked = subprocess.run(
+        [sys.executable, "-B", "-m", "anagraphe", "targets", "check",
+         "--root", str(argument_workspace), str(brief_path)],
+        capture_output=True, text=True, check=False,
+    )
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+
     for field in ("inputs", "outputs"):
         duplicate = deepcopy(detail)
         duplicate["moves"][0][field] = ["basis"]

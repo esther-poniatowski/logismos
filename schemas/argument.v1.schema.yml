@@ -105,7 +105,7 @@ properties:
                       properties:
                         result:
                           $ref: '#/$defs/address'
-                          x-target-contract: ['logismos:derivation@1']
+                          x-target-contract: ['logismos:derivation@1', 'logismos:derivation-detail@1']
                           x-target-link-label: Open result
                           title: recorded result
                           properties:
