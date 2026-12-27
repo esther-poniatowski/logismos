@@ -39,6 +39,7 @@ properties:
           $ref: https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/moves/items/properties/id
           description: Use the label of the reasoning that produces this step's output.
         kind: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/moves/items/properties/kind'}
+        discharges: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/moves/items/properties/discharges'}
         binds: {$ref: 'https://github.com/esther-poniatowski/logismos/schemas/derivation.v1.schema.yml#/properties/moves/items/properties/binds'}
         warrant:
           title: warrant

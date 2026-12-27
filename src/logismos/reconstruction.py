@@ -41,7 +41,7 @@ def reconstruct_derivation(
 
     A move or consequence names its supporting reasoning by label. The graph supplies
     the joint inputs, output, justification and regime. The detail record supplies
-    object declarations, warrants, bindings, interpretations and segment membership.
+    object declarations, warrants, bindings, discharges, interpretations and segment membership.
     """
     proof_id = detail["id"]
     graph_id = detail["argument"]["id"]

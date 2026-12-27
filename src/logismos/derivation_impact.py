@@ -1,6 +1,6 @@
 """Translate recorded derivation dependencies into support routes."""
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import NamedTuple, NotRequired, TypedDict
 
@@ -39,6 +39,7 @@ class Producer(Identified):
     moves: NotRequired[list[str]]
     within: NotRequired[str]
     warrant: NotRequired[Warrant]
+    discharges: NotRequired[list[str]]
 
 
 class Slot(TypedDict):
@@ -111,6 +112,8 @@ def derivation_routes(
 
     Use a None key for a local workspace with unqualified targets.
 
+    Discharge closes a scoped assumption for subsequent uses while preserving
+    the dependency of the discharge step on that assumption.
     A producer depends on its inputs and any interpretation named in its
     warrant. A segment also depends on its member moves and nested segments.
     An object follows from any recorded producer.
@@ -118,7 +121,16 @@ def derivation_routes(
     assumption in its scope. Objects with no producer and undeclared inputs
     stay unresolved.
     """
+    graph, _ = _checked_routes(derivations)
+    return graph
+
+
+def _checked_routes(
+    derivations: Mapping[str, Sequence[DerivationRecord]] | Mapping[None, Sequence[DerivationRecord]],
+) -> tuple[DependencyGraph, dict[Target, str]]:
+    """Return proof history and the scope that restricts each local target."""
     routes: Routes = {}
+    local: dict[Target, str] = {}
     steps: set[Target] = set()
     consequences: set[Target] = set()
     records: set[Target] = set()
@@ -131,8 +143,14 @@ def derivation_routes(
             if address in records:
                 raise ValueError(f"Duplicate derivation identifier: {address}")
             records.add(address)
-            _add_derivation(address, derivation, routes, steps, consequences)
-    return DependencyGraph(routes, steps, consequences, records)
+            _add_derivation(address, derivation, routes, steps, consequences, local)
+    if local:
+        for consumer, alternatives in routes.items():
+            for inputs in alternatives:
+                for source in inputs:
+                    if source in local and (source.repository, source.id) != (consumer.repository, consumer.id):
+                        raise ValueError(f"{consumer}: {source} is used outside segment {local[source]}.")
+    return DependencyGraph(routes, steps, consequences, records), local
 
 
 def _add_derivation(
@@ -141,6 +159,7 @@ def _add_derivation(
     routes: Routes,
     steps: set[Target],
     consequences: set[Target],
+    local: dict[Target, str],
 ) -> None:
     def unit(name: str) -> Target:
         return Target(address.repository, address.id, name)
@@ -162,7 +181,6 @@ def _add_derivation(
     segments = derivation.get("segments", [])
     interpretations = {entry["id"]: entry for entry in derivation.get("interpretations", [])}
     slots = {entry["symbol"]: entry["introduced_by"] for entry in derivation.get("slots", [])}
-    _check_posit_scopes(derivation, dependency, address, interpretations, slots)
     children: dict[str, list[str]] = {}
     for segment in segments:
         if parent := segment.get("within"):
@@ -194,19 +212,22 @@ def _add_derivation(
         target = unit(consequence["id"])
         put(target, ((unit(consequence["from"]),),))
         consequences.add(target)
+    local.update(_check_posit_scopes(derivation, address, routes, dependency))
 
 
 def _check_posit_scopes(
     derivation: DerivationRecord,
-    dependency: Callable[[Dependency], Target],
     address: Target,
-    interpretations: Mapping[str, Interpretation],
-    slots: Mapping[str, str],
-) -> None:
+    routes: Routes,
+    dependency: Callable[[Dependency], Target],
+) -> dict[Target, str]:
+    """Track open assumptions separately from the history used for support impact."""
     scopes = {posit["id"]: posit["within"] for posit in derivation.get("posits", []) if "within" in posit}
-    if not scopes:
-        return
+    moves = derivation.get("moves", [])
+    if not scopes and not any("discharges" in move for move in moves):
+        return {}
     segments = {segment["id"]: segment for segment in derivation.get("segments", [])}
+
     def ancestry(segment: str) -> set[str]:
         parents = set()
         while segment in segments:
@@ -224,31 +245,70 @@ def _check_posit_scopes(
     for segment in segments.values():
         for move in segment.get("moves", []):
             memberships[move].add(segment["id"])
-    for producer in (*derivation.get("moves", []), *segments.values()):
+
+    def unit(name: str) -> Target:
+        return Target(address.repository, address.id, name)
+
+    closed: dict[Target, set[str]] = {}
+    for move in moves:
+        if "discharges" not in move:
+            continue
+        names = move["discharges"]
+        if not names or len(set(names)) != len(names):
+            raise ValueError(f"{address}#{move['id']}: discharges must name distinct assumptions.")
+        step = unit(move["id"])
+        closed[step] = set(names)
+        for name in names:
+            if name not in scopes:
+                raise ValueError(f"{step}: {name} must be a scoped assumption to discharge it.")
+            if unit(name) not in routes[step][0]:
+                raise ValueError(f"{step}: discharged assumption {name} must be a premise.")
+
+    # A segment summarizes its members. Only the actual producer determines
+    # the open assumptions of an output also produced by a member.
+    summaries = {
+        (unit(segment), unit(output))
+        for move in moves for segment in memberships[move["id"]]
+        for output in move["outputs"]
+    }
+    consumers: dict[Target, set[Target]] = defaultdict(set)
+    for target, alternatives in routes.items():
+        if (target.repository, target.id) != (address.repository, address.id):
+            continue
+        if target.unit in segments:
+            # Membership records proof history. A parent does not cite a
+            # child's local assumptions merely by enclosing that child.
+            alternatives = (tuple(map(dependency, segments[target.unit]["inputs"])),)
+        for inputs in alternatives:
+            for source in inputs:
+                if (source, target) not in summaries:
+                    consumers[source].add(target)
+
+    # Each assumption travels at most once along each edge, even in cycles.
+    opened: dict[Target, set[str]] = defaultdict(set)
+    pending = deque((unit(name), name) for name in scopes)
+    while pending:
+        source, name = pending.popleft()
+        for target in consumers[source]:
+            if name in opened[target]:
+                continue
+            opened[target].add(name)
+            if name not in closed.get(target, ()):
+                pending.append((target, name))
+
+    for producer in (*moves, *segments.values(), *derivation.get("consequences", [])):
         ident = producer["id"]
         enclosing = {ident} if ident in segments else memberships[ident]
         innermost = enclosing - {
             parent for child in enclosing for parent in ancestors[child] if parent != child
         }
-        inputs = list(producer["inputs"])
-        if warrant := producer.get("warrant", {}).get("applies_because"):
-            inputs.append(warrant)
-        seen = set()
-        while inputs:
-            target = dependency(inputs.pop())
-            if target in seen or target.repository != address.repository or target.id != address.id:
-                continue
-            seen.add(target)
-            name = target.unit
-            if name is None:
-                continue
-            scope = scopes.get(name)
-            if scope is not None and (
-                not innermost or any(scope not in ancestors[segment] for segment in innermost)
-            ):
+        for name in sorted(opened[unit(ident)]):
+            scope = scopes[name]
+            if not innermost or any(scope not in ancestors[segment] for segment in innermost):
                 raise ValueError(f"{address}#{ident}: posit {name} is used outside segment {scope}.")
-            if name in interpretations:
-                interpretation = interpretations[name]
-                inputs.extend((interpretation["of"], *interpretation.get("grounds", [])))
-            if name in slots:
-                inputs.append(slots[name])
+    local = {unit(name): scope for name, scope in scopes.items()}
+    for target, names in opened.items():
+        remaining = names - closed.get(target, set())
+        if remaining:
+            local[target] = scopes[min(remaining)]
+    return local

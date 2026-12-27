@@ -8,7 +8,7 @@ from typing import Literal, NotRequired, TypedDict
 
 from anagraphe_read import Target
 
-from .derivation_impact import DerivationRecord, Routes, derivation_routes
+from .derivation_impact import DependencyGraph, DerivationRecord, Routes, _checked_routes
 from .premises import Premise, RoleChoices, endpoint_target, premise_targets
 
 
@@ -256,7 +256,8 @@ def validated_dependencies(
         for posit in proof.get("posits", [])
     }
     claims, argument_targets = _collect(arguments, posits=posits, roles=roles)
-    routes, steps, consequences, derivation_records = derivation_routes(derivations)
+    graph, local = _checked_routes(derivations)
+    routes, steps, consequences, derivation_records = graph
     evidence_records, observations = _evidence_targets(evidence)
     record_targets = {target for target in argument_targets if target.unit is None}
     if record_targets & (derivation_records | evidence_records) or derivation_records & evidence_records:
@@ -274,6 +275,8 @@ def validated_dependencies(
         claims, argument_targets, derivation_records, set(routes), steps, consequences,
         evidence_records, observations,
     )
+    if local:
+        _check_graph_scopes(claims, graph, local)
     routes.update(dict.fromkeys(observations, ((),)))
     for step in steps:
         for inputs in routes[step]:
@@ -292,6 +295,25 @@ def validated_dependencies(
         if target is not None and Target(target.repository, target.id) not in supplied
     )
     return claims, _argument_routes(claims, routes, steps), tuple(external)
+
+
+def _check_graph_scopes(
+    claims: Sequence[_Claim], graph: DependencyGraph, local: Mapping[Target, str],
+) -> None:
+    """Allow a local endpoint only in the reasoning that records its own proof step."""
+    for claim in claims:
+        for support in claim.supports:
+            endpoints = (*support.inputs, claim.target)
+            restricted = next((target for target in endpoints if target in local), None)
+            if restricted is None:
+                continue
+            label = support.location.target
+            step = Target(restricted.repository, restricted.id, label.unit) if label else None
+            if (claim.target is not None and step in graph.steps
+                    and (step,) in graph.routes.get(claim.target, ())
+                    and set(support.inputs) <= set(graph.routes[step][0])):
+                continue
+            raise ValueError(f"{label}: {restricted} is used outside segment {local[restricted]}.")
 
 
 def _argument_routes(claims: Sequence[_Claim], proof: Routes, steps: set[Target]) -> _Routes:

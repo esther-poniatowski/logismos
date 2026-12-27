@@ -106,6 +106,12 @@ properties:
       properties:
         id: {$ref: '#/$defs/unit', title: step label, description: Enter the label used to cite or challenge the step.}
         kind: {type: string, minLength: 1, title: operation, description: Name the operation performed by the step.}
+        discharges:
+          $ref: '#/$defs/units'
+          x-units: [posits]
+          minItems: 1
+          title: discharged assumptions
+          description: Select the scoped assumptions this step closes. Each must be a premise of the step. Its outputs retain any other open assumptions.
         inputs:
           $ref: '#/$defs/inputs'
           x-units: [objects, posits]

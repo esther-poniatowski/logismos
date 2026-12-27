@@ -354,6 +354,91 @@ def test_workspace_checks_references_in_complete_proofs(argument_workspace: Path
         load_argument_workspace(argument_workspace, Target(id=graph["id"]))
 
 
+@pytest.mark.parametrize("hypotheses", [["p"], ["p", "q"]])
+def test_discharge_boundary(argument_workspace: Path, hypotheses: list[str]) -> None:
+    """Only a discharged conclusion can carry the local argument into the final step."""
+    proof_id = "derivation.example"
+    detail = {
+        "_schema": "logismos:derivation-detail@1", "type": "derivation", "id": proof_id,
+        "argument": {"id": "argument.example"},
+        "objects": [{"id": name, "reading": name} for name in ("local", "implication", "final")],
+        "posits": [{"id": name, "statement": name, "within": "case"} for name in hypotheses],
+        "moves": [
+            {"id": name, "kind": "deduction", "warrant": {"source": "rule", "error": "exact"}}
+            for name in ("derive", "close", "finish")
+        ],
+        "segments": [{"id": "case", "moves": ["derive", "close"]}],
+        "consequences": [{"id": "result"}],
+    }
+    detail["moves"][1].update(kind="hypothesis discharge", discharges=hypotheses)
+
+    def reasoning(name: str, inputs: list[str], output: str) -> dict:
+        return {
+            "id": name, "relation": "supports",
+            "premises": [{"premise": {"id": proof_id, "unit": unit}} for unit in inputs],
+            "conclusion": {"id": proof_id, "unit": output},
+        }
+
+    graph = {
+        "_schema": GRAPH, "id": "argument.example", "claims": [],
+        "reasonings": [
+            reasoning("derive", hypotheses, "local"),
+            reasoning("close", [*hypotheses, "local"], "implication"),
+            reasoning("finish", ["implication"], "final"),
+            reasoning("result", ["final"], "result"),
+        ],
+    }
+
+    def load(proof: dict, argument: dict) -> dict:
+        (argument_workspace / "proof.yml").write_text(yaml.safe_dump(proof))
+        (argument_workspace / "graph.yml").write_text(yaml.safe_dump(argument))
+        return load_derivation(argument_workspace, Target(id=proof_id))
+
+    for index in (2, 3):
+        bypass = deepcopy(graph)
+        bypass["reasonings"][index]["premises"] = reasoning("test", ["local"], "final")["premises"]
+        with pytest.raises(ValueError, match="outside segment case"):
+            load(detail, bypass)
+
+    for name in hypotheses:
+        incomplete = deepcopy(detail)
+        incomplete["moves"][1]["discharges"].remove(name)
+        with pytest.raises(ValueError, match="discharges|outside segment case"):
+            load(incomplete, graph)
+        missing = deepcopy(graph)
+        missing["reasonings"][1]["premises"] = reasoning(
+            "close", [p for p in hypotheses if p != name] + ["local"], "implication"
+        )["premises"]
+        with pytest.raises(ValueError, match=name):
+            load(detail, missing)
+
+    ordinary = deepcopy(detail)
+    ordinary["moves"][1]["kind"] = "deduction"
+    del ordinary["moves"][1]["discharges"]
+    with pytest.raises(ValueError, match="outside segment case"):
+        load(ordinary, graph)
+
+    removed, bypass = deepcopy((detail, graph))
+    removed["moves"].pop(1)
+    removed["segments"][0]["moves"].remove("close")
+    removed["objects"].pop(1)
+    bypass["reasonings"].pop(1)
+    bypass["reasonings"][1] = reasoning("finish", ["local"], "final")
+    with pytest.raises(ValueError, match="outside segment case"):
+        load(removed, bypass)
+
+    full = load(detail, graph)
+    assert full["moves"][1]["discharges"] == hypotheses
+    assert full["segments"][0]["outputs"] == ["implication"]
+    workspace = load_argument_workspace(argument_workspace, Target(id=graph["id"]))
+    assert not workspace.validate_references()
+    for name in [*hypotheses, "derive", "close"]:
+        impacts = workspace.support_impact(Target(id=proof_id, unit=name))
+        assert any(item.claim.unit == "result" and item.lost for item in impacts)
+    (argument_workspace / "proof.yml").write_text(yaml.safe_dump(full))
+    assert load_derivation(argument_workspace, Target(id=proof_id)) == full
+
+
 def test_graph_supplies_proof_dependencies(
     argument_workspace: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
