@@ -1,0 +1,112 @@
+_schema: logismos:derivation-detail@1
+id: derivation.ntk
+type: derivation
+argument: {id: argument.ntk}
+title: Uniform convergence of the neural tangent kernel during training
+sought:
+  id: goal
+  statement: >-
+    At every finite depth, the neural tangent kernel (NTK) converges in probability
+    to the deterministic kernel of Theorem 1, uniformly over [0,T] on the training data.
+    P(j) denotes this statement at depth j.
+posits:
+  - id: setting
+    statement: >-
+      The input measure μ is uniform on a fixed dataset of N points. The fully connected
+      network has fixed input and output dimensions. All parameters start as independent
+      standard Gaussians. Each layer of input width m scales the weighted input by 1/√m
+      and the bias by β > 0. The twice differentiable activation σ is c-Lipschitz
+      with |σ''| ≤ B. The parameter flow on [0,T] is dθ_p/dt = ⟨∂_p f,d_t⟩_μ.
+      The norm ‖·‖_μ is the empirical root mean square of the Euclidean norm.
+      The integral D = ∫₀ᵀ ‖d_t‖_μ dt is bounded in probability as the hidden widths
+      tend to infinity sequentially, starting with the first hidden layer.
+    origin: {kind: assumptions, ref: 'Jacot, Gabriel and Hongler (arXiv:1806.07572v4), §§2, 4.2 and Appendix A.2'}
+  - id: initial
+    statement: >-
+      At each depth j with fixed output dimension p, the initial NTK converges in
+      probability in the same sequential limit to Θ∞⁽ʲ⁾ ⊗ I_p. The scalar kernel
+      Θ∞⁽ʲ⁾ acts independently on each output coordinate.
+    origin: {kind: theorem, ref: 'Jacot et al., Appendix A.1, Theorem 1'}
+  - id: hypothesis
+    within: induction
+    kind: induction hypothesis
+    statement: >-
+      P(L) holds at an arbitrary depth L ≥ 1 for every fixed output dimension and
+      every training direction satisfying the stated integral bound at that depth.
+    origin: {kind: induction, ref: 'Jacot et al., Appendix A.2, Theorem 2'}
+objects:
+  - id: linear
+    reading: P(1) holds for every fixed output dimension.
+  - id: layer-equations
+    reading: >-
+      At depth L+1, the depth-L subnetwork outputs the last hidden preactivation z_t
+      of dimension n = n_L. Its NTK K_t acts by empirical averaging. The last hidden
+      activation is a_t = σ(z_t). The outgoing weights W_t have n rows w_i(t)ᵀ and
+      q output columns. The induced direction is d'_t = U_t d_t, where
+      U_t(x) = diag(σ'(z_t(x))) W_t / √n. The finite-width equations are
+      dz_t/dt = K_t d'_t and dW_t/dt = E_μ[a_t d_tᵀ]/√n.
+  - id: weight-bound
+    reading: >-
+      Three quantities are bounded in probability in the full sequential limit.
+      The first is sup_t ‖W_t‖op/√n. The other two are ‖a_0‖_μ/√n and
+      n⁻¹ Σ_i ‖w_i(0)‖⁴. The supremum of ‖W_t − W_0‖op/√n tends to zero in probability.
+  - id: integral-bound
+    reading: >-
+      The integral D' = ∫₀ᵀ ‖d'_t‖_μ dt is bounded in probability in the full
+      sequential limit, with n taken to infinity last.
+  - id: stopped-flow
+    reading: >-
+      For each fixed n and threshold R > 0, the stopped depth-L flow has the
+      original initialization and a direction of integrated norm at most R.
+      The two trajectories agree throughout [0,T] on D' < R.
+  - id: stopped-limit
+    reading: >-
+      The stopped kernel K_t^R converges uniformly in probability to K_* = Θ∞⁽ᴸ⁾ ⊗ I_n.
+      This limit takes the earlier hidden widths to infinity in order at fixed n and R.
+  - id: smaller-limit
+    reading: >-
+      The original subnetwork has uniform error E = sup_{0≤t≤T} ‖K_t − K_*‖op.
+      The error tends to zero in probability in the full sequential limit.
+  - id: activation-bound
+    reading: >-
+      The bounded event requires E ≤ 1 and bounds D and each quantity in weight-bound by M.
+      On this event, sup_t (‖z_t − z_0‖_μ + ‖a_t − a_0‖_μ + ‖W_t − W_0‖F) ≤ C_M.
+      Constants C_M may vary between inequalities. Their only dependencies are M
+      and the fixed network and data parameters.
+  - id: factor-bound
+    reading: >-
+      On the event in activation-bound, sup_{0≤t≤T} max_x ‖U_t(x) − U_0(x)‖op ≤ C_M (n⁻¹ᐟ² + E)
+      on the dataset.
+  - id: kernel-variation
+    reading: >-
+      The depth-(L+1) kernel Θ_t satisfies sup_t ‖Θ_t − Θ_0‖op ≤ C_M (n⁻¹ᐟ² + E)
+      on the event in activation-bound. The variation tends to zero in probability
+      in the full sequential limit.
+  - id: step-bound
+    reading: Under the local hypothesis P(L), the depth-(L+1) network satisfies P(L+1).
+  - id: successor
+    form: universally quantified implication
+    reading: For every integer L ≥ 1, P(L) implies P(L+1).
+  - id: constant
+    reading: P(j) holds at every finite depth j ≥ 1.
+moves:
+  - {id: base, kind: deduction, warrant: {source: 'Jacot et al., A.1 and A.2', error: exact}}
+  - {id: split, kind: chain rule, warrant: {source: 'Jacot et al., A.2 and A.3', error: exact}}
+  - {id: weight-control, kind: estimate, warrant: {source: 'Supplied estimate using Jacot et al., A.3', error: exact}}
+  - {id: direction, kind: estimate, warrant: {source: 'Jacot et al., A.2', error: exact}}
+  - {id: stop, kind: construction, warrant: {source: Supplied stopping argument, error: exact}}
+  - {id: apply-hypothesis, kind: deduction, warrant: {source: Supplied application at fixed output dimension, error: exact}}
+  - {id: smaller, kind: limit, warrant: {source: Supplied removal of the stopping threshold, error: exact}}
+  - {id: drift, kind: estimate, warrant: {source: Supplied integrated drift estimate, error: exact}}
+  - {id: factor, kind: estimate, warrant: {source: Supplied bound on the change in U, error: exact}}
+  - {id: variation, kind: estimate, warrant: {source: 'Supplied comparison using Jacot et al., A.3', error: exact}}
+  - {id: kernel, kind: limit, warrant: {source: 'Supplied limit argument using Theorem 1', error: exact}}
+  - {id: discharge, kind: hypothesis discharge, discharges: [hypothesis], warrant: {source: Supplied implication introduction and universal generalization, error: exact}}
+  - {id: induct, kind: induction, warrant: {source: 'Jacot et al., A.2', error: exact}}
+segments:
+  - id: base-case
+    moves: [base]
+  - id: induction
+    moves: [split, weight-control, direction, stop, apply-hypothesis, smaller, drift, factor, variation, kernel, discharge]
+consequences:
+  - {id: result, answers: goal}

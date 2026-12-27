@@ -1,0 +1,37 @@
+# Reviewed conclusions lost for each failed move, including the final result.
+# Keep these expectations independent of the graph under test.
+reduce: [reduced-program, input-moments, input-core, finite-law, conditional-law, gaussian-law,
+  exact-relation, new-core, three-errors, moment-bound, fourth-bound, a-limit, parameter-bound,
+  b-limit, c-limit, new-moments, successor, all-moments, gaussian-average, result]
+base-moments: [input-moments, all-moments, gaussian-average, result]
+base-core: [input-core, all-moments, gaussian-average, result]
+transfer: [exact-transfer, stable-rank, conditional-law, gaussian-law, exact-relation, new-core,
+  three-errors, moment-bound, fourth-bound, a-limit, parameter-bound, b-limit, c-limit,
+  new-moments, successor, all-moments, gaussian-average, result]
+rank: [stable-rank, conditional-law, gaussian-law, exact-relation, new-core, three-errors,
+  moment-bound, fourth-bound, a-limit, parameter-bound, b-limit, c-limit, new-moments, successor,
+  all-moments, gaussian-average, result]
+condition: [finite-law, conditional-law, gaussian-law, exact-relation, new-core, three-errors,
+  moment-bound, fourth-bound, a-limit, parameter-bound, b-limit, c-limit, new-moments, successor,
+  all-moments, gaussian-average, result]
+conditional: [conditional-law, gaussian-law, exact-relation, new-core, three-errors,
+  moment-bound, fourth-bound, a-limit, parameter-bound, b-limit, c-limit, new-moments, successor,
+  all-moments, gaussian-average, result]
+residual: [gaussian-law, exact-relation, new-core, three-errors, moment-bound, fourth-bound,
+  a-limit, parameter-bound, b-limit, c-limit, new-moments, successor, all-moments,
+  gaussian-average, result]
+zero-relation: [exact-relation, new-core, new-moments, successor, all-moments, gaussian-average, result]
+extend-core: [new-core, successor, all-moments, gaussian-average, result]
+decompose: [three-errors, moment-bound, fourth-bound, a-limit, parameter-bound, b-limit,
+  c-limit, new-moments, successor, all-moments, gaussian-average, result]
+envelope: [moment-bound, fourth-bound, a-limit, parameter-bound, b-limit, c-limit, new-moments,
+  successor, all-moments, gaussian-average, result]
+fluctuations: [fourth-bound, a-limit, new-moments, successor, all-moments, gaussian-average, result]
+term-a: [a-limit, new-moments, successor, all-moments, gaussian-average, result]
+smooth: [parameter-bound, b-limit, new-moments, successor, all-moments, gaussian-average, result]
+term-b: [b-limit, new-moments, successor, all-moments, gaussian-average, result]
+term-c: [c-limit, new-moments, successor, all-moments, gaussian-average, result]
+extend-moments: [new-moments, successor, all-moments, gaussian-average, result]
+discharge: [successor, all-moments, gaussian-average, result]
+induct: [all-moments, gaussian-average, result]
+restore: [gaussian-average, result]

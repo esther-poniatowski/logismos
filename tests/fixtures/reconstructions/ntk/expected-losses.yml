@@ -1,0 +1,22 @@
+# Reviewed conclusions lost for each failed move, including the final result.
+# Keep these expectations independent of the graph under test.
+base: [linear, constant, result]
+split: [layer-equations, weight-bound, integral-bound, stopped-flow, stopped-limit,
+  smaller-limit, activation-bound, factor-bound, kernel-variation, step-bound, successor,
+  constant, result]
+weight-control: [weight-bound, integral-bound, smaller-limit, activation-bound, factor-bound,
+  kernel-variation, step-bound, successor, constant, result]
+direction: [integral-bound, smaller-limit, activation-bound, factor-bound, kernel-variation,
+  step-bound, successor, constant, result]
+stop: [stopped-flow, stopped-limit, smaller-limit, activation-bound, factor-bound,
+  kernel-variation, step-bound, successor, constant, result]
+apply-hypothesis: [stopped-limit, smaller-limit, activation-bound, factor-bound,
+  kernel-variation, step-bound, successor, constant, result]
+smaller: [smaller-limit, activation-bound, factor-bound, kernel-variation, step-bound,
+  successor, constant, result]
+drift: [activation-bound, factor-bound, kernel-variation, step-bound, successor, constant, result]
+factor: [factor-bound, kernel-variation, step-bound, successor, constant, result]
+variation: [kernel-variation, step-bound, successor, constant, result]
+kernel: [step-bound, successor, constant, result]
+discharge: [successor, constant, result]
+induct: [constant, result]

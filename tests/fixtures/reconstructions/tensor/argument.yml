@@ -1,0 +1,305 @@
+_schema: logismos:argument-graph@1
+id: argument.tensor
+claims: []
+reasonings:
+  - id: reduce
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: setup}, role: assumption, origin: stated}
+    conclusion: {id: derivation.tensor, unit: reduced-program}
+    applies_when: Before induction
+    justification: >-
+      Yang, E.2. Substitution of each LinComb into subsequent features leaves the matrix
+      products unchanged. Fixed linear substitutions preserve controlled growth. The same
+      substitutions in the final test recover all omitted coordinates. Equation (2) gives
+      their means and covariances by linearity.
+  - id: base-moments
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: reduced-program}, origin: stated}
+    conclusion: {id: derivation.tensor, unit: input-moments}
+    applies_when: Input variables
+    justification: >-
+      Supplied argument. A controlled test of the Gaussian input has finite fourth moment
+      since λ < 2, including for a singular Gaussian. For the centered test with moments μ₂
+      and μ₄, the fourth moment of the average is μ₄/n³ + 3(n−1)μ₂²/n³ by independence within
+      each width. Markov's inequality and Borel–Cantelli give almost sure convergence for
+      each fixed test.
+  - id: base-core
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: reduced-program}, origin: stated}
+    conclusion: {id: derivation.tensor, unit: input-core}
+    applies_when: Input variables
+    justification: >-
+      Supplied repair. The original linear basis fails for a constant input equal to 1. An
+      empty span gives zero and the singleton coordinate violates NullAvoid. For input
+      covariance Σ of rank d, a Gram factorization gives a positive definite principal block
+      with |I| = d. The map L(y) = μ + Σ_:I Σ_II⁻¹(y−μ_I) has zero residual covariance by the
+      rank equality. Countability gives the identities at all widths and rows. The selected
+      marginal has a density, giving NullAvoid by countability. For n ≥ d+1, the first d+1
+      independent rows are affinely independent almost surely since each proper affine span
+      is null. Hence the coefficients are unique. At rank zero the map is constant and the
+      empty core has unit mass on the sole point of ℝ⁰.
+  - id: transfer
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: previous-core}, role: assumption, origin: supplied}
+    conclusion: {id: derivation.tensor, unit: exact-transfer}
+    applies_when: First m−1 variables
+    justification: >-
+      Supplied argument. The preimage {y : f(L(y)) ≠ 0} has Gaussian measure zero. The
+      selected marginal has strictly positive density on its entire coordinate space,
+      including the empty-core convention. The preimage is Lebesgue-null. NullAvoid for the
+      constant array and the exact affine representation give the claim.
+  - id: rank
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: exact-transfer}, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: previous-moments}, role: assumption, origin: stated}
+    conclusion: {id: derivation.tensor, unit: stable-rank}
+    applies_when: First m−1 variables
+    justification: >-
+      Yang, H.3 with affine transfer. Products of controlled functions remain controlled.
+      Moments(m−1) gives entrywise convergence. Each vector in a fixed basis of the limiting
+      kernel gives a feature combination with zero Gaussian second moment. Exact transfer
+      makes the combination zero at every row eventually. Conversely, a nonzero minor of
+      maximal rank persists by convergence. The resulting equality of ranks and kernel
+      inclusion give equality of kernels. The pseudoinverse is continuous at fixed rank.
+  - id: condition
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: reduced-program}, origin: stated}
+      - {premise: {id: derivation.tensor, unit: sampling}, role: assumption, origin: supplied}
+    conclusion: {id: derivation.tensor, unit: finite-law}
+    applies_when: Matrix product at step m
+    justification: >-
+      Yang, H.2. To justify conditioning for adaptive features, start with the independent
+      Gaussian matrices given the input rows. At each product the history fixes the feature
+      vector. Conditioning on its image restricts only the matrix used at that step and
+      preserves conditional independence of the other matrices. For each matrix the residual
+      has the law of an independent copy projected off its observed feature span. Indeed,
+      each new observation fixes the projection onto the new orthogonal direction, or adds no
+      constraint if that direction vanishes. The conditional mean is the minimum-norm
+      solution ĜĤ⁺ on the observed span. Multiplication by h gives Eq. (59), including
+      independent row innovations.
+  - id: conditional
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: finite-law}, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: stable-rank}, origin: stated}
+      - {premise: {id: derivation.tensor, unit: previous-moments}, role: assumption, origin: stated}
+    conclusion: {id: derivation.tensor, unit: conditional-law}
+    applies_when: Matrix product at step m
+    justification: >-
+      Yang, H.2. The limits Λ_* and η_* are the population Gram matrix and cross moments. The
+      coefficients v_* = Λ_*⁺η_* give the orthogonal projection onto S. The squared residual
+      equals Eφ(Z)² − η_*ᵀΛ_*⁺η_*. The empirical squared residual is ‖h‖²/n − η_nᵀΛ_n⁺η_n.
+      Controlled growth gives convergence of these moments, and rank stability gives
+      convergence of the pseudoinverse. With no earlier products the span is zero and the
+      predictor is empty.
+  - id: residual
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: conditional-law}, origin: stated}
+      - {premise: {id: derivation.tensor, unit: reduced-program}, origin: stated}
+    conclusion: {id: derivation.tensor, unit: gaussian-law}
+    applies_when: Both variance cases
+    justification: >-
+      Supplied argument. All products have zero mean. The normal equations Λ_*v_* = η_* make
+      the residual uncorrelated with every earlier product using W. Equation (2) gives zero
+      cross-covariance with the inputs and products using other matrices, for both the new
+      product and its predictor. Joint Gaussianity therefore gives independence even for
+      singular covariance. The residual variance is s_*² by the projection formula. This uses
+      the standard deviation in the Gaussian representation.
+  - id: zero-relation
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: conditional-law}, origin: stated}
+      - {premise: {id: derivation.tensor, unit: gaussian-law}, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: exact-transfer}, origin: supplied}
+    conclusion: {id: derivation.tensor, unit: exact-relation}
+    applies_when: Zero limiting variance
+    justification: >-
+      Yang, H.4.1. Since σ_W > 0, the feature residual has zero L² norm. Exact transfer gives
+      h = Ĥv_* at all rows eventually. Multiplication by W gives the stated column identity.
+      The Gaussian identity follows from the zero residual variance.
+  - id: extend-core
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: previous-core}, role: assumption, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: exact-relation}, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: conditional-law}, origin: stated}
+      - {premise: {id: derivation.tensor, unit: gaussian-law}, origin: supplied}
+    conclusion: {id: derivation.tensor, unit: new-core}
+    applies_when: Both variance cases
+    justification: >-
+      Supplied repair. At zero variance the exact relation adds an affine component to L and
+      leaves the core unchanged. At positive variance the core gains the new coordinate
+      and L extends by the identity on that coordinate. The Gaussian residual is independent
+      of the old core and has positive variance, so the enlarged covariance is positive
+      definite. Eventually s_n > 0 almost surely. On that history event the new column has a
+      conditional density in ℝⁿ. For n > |I|+1 it avoids the span of the constant column and
+      all old core columns almost surely. This gives uniqueness of the affine coefficients.
+      For each prescribed array of null sets, Fubini gives null sets of old coordinates with
+      slices of positive measure. Old NullAvoid excludes those coordinates eventually. Each
+      remaining slice has conditional probability zero by the row density. Countability over
+      widths and rows gives the enlarged NullAvoid property.
+  - id: decompose
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: conditional-law}, origin: stated}
+      - {premise: {id: derivation.tensor, unit: gaussian-law}, origin: supplied}
+    conclusion: {id: derivation.tensor, unit: three-errors}
+    applies_when: Positive limiting variance
+    justification: >-
+      Yang, Eq. (62). Inserting the conditional average at the empirical parameters and then
+      at the limiting parameters gives the bound by the triangle inequality. Here Z includes
+      the new coordinate.
+  - id: envelope
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: three-errors}, origin: stated}
+      - {premise: {id: derivation.tensor, unit: previous-moments}, role: assumption, origin: stated}
+    conclusion: {id: derivation.tensor, unit: moment-bound}
+    applies_when: Positive limiting variance
+    justification: >-
+      Supplied uniform estimate. The projection x̂ has norm at most ‖x‖. The controlled
+      growth bound and bounded parameters give |ψ(x,vᵀx̂+sξ)|⁴ ≤ exp(c₁+C₁‖x‖^λ+C₁|ξ|^λ) for
+      fixed constants. The Gaussian expectation of exp(C₁|ξ|^λ) is finite since λ < 2. Thus
+      H(x) = C₂ exp(C₁‖x‖^λ) suffices for a deterministic C₂. The random scale in H.5.2 is
+      covered uniformly by K. Moments(m−1) applies to H and parameter convergence gives
+      eventual membership.
+  - id: fluctuations
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: three-errors}, origin: stated}
+      - {premise: {id: derivation.tensor, unit: moment-bound}, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: finite-law}, origin: supplied}
+    conclusion: {id: derivation.tensor, unit: fourth-bound}
+    applies_when: Positive limiting variance
+    justification: >-
+      Supplied estimate. The centered values Y_α = ψ(X_{n,α},g_α)−F_{v_n,s_n}(X_{n,α})
+      are conditionally independent with
+      conditional mean zero by Eq. (59). Write a_α and b_α for their conditional fourth and
+      second moments. Centering and Jensen give a_α ≤ 16 H(X_{n,α}). The expansion gives n⁴
+      E[A_n⁴ | ℱ_n] = Σ_α a_α + 6 Σ_{α<β} b_α b_β. Since b_α² ≤ a_α, the sum is at most
+      (3n−2) Σ_α a_α. This gives the bound. The bound of order 1/n in Eq. (63) alone is
+      insufficient for summability.
+  - id: term-a
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: fourth-bound}, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: moment-bound}, origin: supplied}
+    conclusion: {id: derivation.tensor, unit: a-limit}
+    applies_when: Positive limiting variance
+    justification: >-
+      Supplied proof. Choose a deterministic M larger than the limiting expectation of H. The
+      history event G_n = {(v_n,s_n) ∈ K, P_n H ≤ M} occurs eventually almost surely.
+      Conditional Markov's inequality gives Pr(A_n > ε, G_n) ≤ 48 M/(ε⁴ n²) for every ε > 0.
+      The probabilities are summable. The first Borel–Cantelli lemma for ε = 1/j over
+      positive integers j gives the limit since G_n eventually holds. This avoids inferring
+      an unconditional moment bound from a random almost sure bound.
+  - id: smooth
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: moment-bound}, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: three-errors}, origin: stated}
+    conclusion: {id: derivation.tensor, unit: parameter-bound}
+    applies_when: Positive limiting variance
+    justification: >-
+      Supplied estimate. For fixed x, the Gaussian density with mean vᵀx̂ and scale s and its
+      parameter derivatives are bounded on K by a polynomial times a decaying Gaussian in the
+      integration variable. The growth of ψ is subquadratic in the exponent, so
+      differentiation under the integral is valid even for discontinuous tests. With ψ
+      evaluated at (x,vᵀx̂+sξ), the derivatives are ∇_v F = (x̂/s) E_ξ[ξψ] and ∂_s F =
+      E_ξ[(ξ²−1)ψ]/s. Cauchy–Schwarz and s ≥ s_*/2 give J(x) = C₃(1+‖x‖)H(x)¹ᐟ⁴ for a
+      sufficiently large constant C₃. The polynomial factor preserves controlled growth.
+  - id: term-b
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: parameter-bound}, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: conditional-law}, origin: stated}
+      - {premise: {id: derivation.tensor, unit: moment-bound}, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: previous-moments}, role: assumption, origin: stated}
+    conclusion: {id: derivation.tensor, unit: b-limit}
+    applies_when: Positive limiting variance
+    justification: >-
+      Supplied proof. Eventually both parameter pairs lie in the convex set K. Integrating
+      the derivative along their segment gives B_n ≤ (‖v_n−v_*‖+|s_n−s_*|) P_n J. The fixed
+      envelope J has a finite limiting average by Moments(m−1). Parameter convergence gives
+      the result without a uniform bound on the individual rows.
+  - id: term-c
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: three-errors}, origin: stated}
+      - {premise: {id: derivation.tensor, unit: moment-bound}, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: gaussian-law}, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: previous-moments}, role: assumption, origin: stated}
+    conclusion: {id: derivation.tensor, unit: c-limit}
+    applies_when: Positive limiting variance
+    justification: >-
+      Yang, H.5.1. The fixed function F_{v_*,s_*} is controlled by H¹ᐟ⁴. Its empirical
+      average converges by Moments(m−1). The independent Gaussian residual has variance s_*²
+      and standard deviation s_*. Its representation gives E F_{v_*,s_*}(Z_{<m}) = Eψ(Z)
+      even for singular input covariance.
+  - id: extend-moments
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: previous-moments}, role: assumption, origin: stated}
+      - {premise: {id: derivation.tensor, unit: exact-relation}, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: three-errors}, origin: stated}
+      - {premise: {id: derivation.tensor, unit: a-limit}, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: b-limit}, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: c-limit}, origin: supplied}
+    conclusion: {id: derivation.tensor, unit: new-moments}
+    applies_when: Both variance cases
+    justification: >-
+      At zero limiting variance, the exact relation reduces the test to x ↦ ψ(x,v_*ᵀx̂), a
+      fixed controlled function. The empirical and Gaussian identities give the result by
+      Moments(m−1). At positive limiting variance, Eq. (62) and the three limits give the
+      result. The test was arbitrary and fixed. Each test has its own probability-one event.
+  - id: discharge
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: previous-moments}, role: assumption, origin: stated}
+      - {premise: {id: derivation.tensor, unit: previous-core}, role: assumption, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: new-moments}, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: new-core}, origin: supplied}
+    conclusion: {id: derivation.tensor, unit: successor}
+    applies_when: End of the induction segment
+    justification: >-
+      Supplied logical step. Both conclusions were obtained under the same two local
+      hypotheses. Conjunction introduction joins the conclusions. Implication introduction
+      discharges previous-moments and previous-core together, retaining their conjunction as
+      the antecedent. The stage m was arbitrary, so the implication holds at every product
+      stage.
+  - id: induct
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: input-moments}, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: input-core}, origin: supplied}
+      - {premise: {id: derivation.tensor, unit: successor}, origin: supplied}
+    conclusion: {id: derivation.tensor, unit: all-moments}
+    applies_when: Reduced program
+    justification: >-
+      Simultaneous induction starts with the two input results and applies the universal
+      implication once for each subsequent product. If there are no products the input
+      results suffice.
+  - id: restore
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: all-moments}, origin: stated}
+      - {premise: {id: derivation.tensor, unit: reduced-program}, origin: stated}
+    conclusion: {id: derivation.tensor, unit: gaussian-average}
+    applies_when: Original NETSOR program
+    justification: >-
+      The fixed linear map that restores the omitted variables acts row by row. Composing the
+      original test with this map preserves controlled growth. Its action on the reduced
+      Gaussian vector gives exactly the means and covariances prescribed by Eq. (2). The
+      reduced moment result therefore proves the original goal.
+  - id: result
+    relation: supports
+    premises:
+      - {premise: {id: derivation.tensor, unit: gaussian-average}, origin: stated}
+    conclusion: {id: derivation.tensor, unit: result}

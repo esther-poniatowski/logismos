@@ -47,25 +47,11 @@ def test_argument_shape() -> None:
 
 
 @pytest.fixture
-def argument_workspace(tmp_path: Path) -> Path:
-    """Provide a repository with a schema registry and a review that cites a support."""
-    schema_path = tmp_path / "schemas"
-    schema_path.mkdir()
-    schema = ROOT / "schemas/argument.v1.schema.yml"
-    (schema_path / schema.name).write_bytes(schema.read_bytes())
-    derivation = ROOT / "schemas/derivation.v1.schema.yml"
-    (schema_path / derivation.name).write_bytes(derivation.read_bytes())
-    detail = ROOT / "schemas/derivation-detail.v1.schema.yml"
-    (schema_path / detail.name).write_bytes(detail.read_bytes())
-    graph = ROOT / "schemas/argument-graph.v1.schema.yml"
-    (schema_path / graph.name).write_bytes(graph.read_bytes())
-
+def argument_workspace(record_workspace: Path) -> Path:
+    """Add the review and the measurement it cites to a schema-bound repository."""
     def write(path: str, data: object) -> None:
-        (tmp_path / path).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        (record_workspace / path).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
-    write("schemas/addressing.schema.yml", addressing_schema())
-    observation = yaml.safe_load((ROOT / "schemas/observation.v1.schema.yml").read_text())
-    write("schemas/observation.v1.schema.yml", observation)
     write("schemas/review.schema.yml", {
         "type": "object",
         "properties": {
@@ -76,22 +62,9 @@ def argument_workspace(tmp_path: Path) -> Path:
             },
         },
     })
-    write("registry.yml", {
-        "_schema": "kleisis:schema-registry@2",
-        "schemas": {
-            CONTRACT: f"schemas/{schema.name}",
-            GRAPH: f"schemas/{graph.name}",
-            "logismos:derivation@1": f"schemas/{derivation.name}",
-            "logismos:derivation-detail@1": f"schemas/{detail.name}",
-            "test:review@1": "schemas/review.schema.yml",
-        },
-        "exports": [],
-        "resources": {
-            ADDRESSING_ID: "schemas/addressing.schema.yml",
-            yaml.safe_load(derivation.read_text())["$id"]: f"schemas/{derivation.name}",
-            observation["$id"]: "schemas/observation.v1.schema.yml",
-        },
-    })
+    registry = yaml.safe_load((record_workspace / "registry.yml").read_text(encoding="utf-8"))
+    registry["schemas"]["test:review@1"] = "schemas/review.schema.yml"
+    write("registry.yml", registry)
     write("anagraphe.yml", {
         "_schema": "anagraphe:configuration@4",
         "repository": {"id": "review-fixture"},
@@ -103,7 +76,7 @@ def argument_workspace(tmp_path: Path) -> Path:
         "claims": [{"id": MEASUREMENT["unit"], "statement": "A measurement shows effect P.", "supports": []}],
     })
     write("review.yml", {"_schema": "test:review@1", "target": SIMULATION})
-    return tmp_path
+    return record_workspace
 
 
 @pytest.mark.parametrize("kind,role,allowed", [

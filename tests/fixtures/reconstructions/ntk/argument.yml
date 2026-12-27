@@ -1,0 +1,209 @@
+_schema: logismos:argument-graph@1
+id: argument.ntk
+claims: []
+reasonings:
+  - id: base
+    relation: supports
+    premises:
+      - {premise: {id: derivation.ntk, unit: setting}, role: assumption, origin: stated}
+    conclusion: {id: derivation.ntk, unit: linear}
+    applies_when: Depth one
+    justification: >-
+      Jacot et al., A.1 and A.2. The affine map has constant parameter derivatives.
+      Its NTK is (xᵀx'/n₀ + β²) I_p for output dimension p, the depth-one limit at every time.
+  - id: split
+    relation: supports
+    premises:
+      - {premise: {id: derivation.ntk, unit: setting}, role: assumption, origin: stated}
+    conclusion: {id: derivation.ntk, unit: layer-equations}
+    applies_when: Depth L+1 at finite widths
+    justification: >-
+      Jacot et al., A.2 and A.3. The chain rule for f_t = W_tᵀa_t/√n + β b_t
+      pulls the direction back through the last layer. Contracting the subnetwork
+      parameter derivatives gives K_t. Differentiating with respect to the outgoing
+      weights gives the second equation. Here b_t denotes the last bias vector.
+  - id: weight-control
+    relation: supports
+    premises:
+      - {premise: {id: derivation.ntk, unit: setting}, role: assumption, origin: stated}
+      - {premise: {id: derivation.ntk, unit: layer-equations}, origin: stated}
+    conclusion: {id: derivation.ntk, unit: weight-bound}
+    applies_when: Full sequential limit
+    justification: >-
+      Supplied argument using A.3. At each hidden layer k, the normalized activation
+      and weight norms at initialization are tight. Conditional on the preceding
+      activations a at a given input, each preactivation has variance ‖a‖²/m + β²
+      for preceding width m. The bound |σ(u)| ≤ |σ(0)| + c|u| gives a uniform
+      second-moment bound by recursion at fixed depth. For each fixed next width,
+      the normalized Gram matrix WᵀW/n_k of the outgoing weights converges
+      in probability to the identity by the law of large numbers as n_k grows.
+      Hence the normalized operator norm tends to one in the sequential limit.
+      The outgoing row fourth moments have bounded expectation since q is fixed.
+      At layer k, let w_k and a_k denote the operator norm of the outgoing
+      weights and the empirical norm of the activations, each scaled by 1/√n_k.
+      The control A of A.3 sums the initial norms and the normalized displacements
+      of weights and preactivations, with factor c on the latter. It bounds
+      w_k and a_k at every time. The direction gains a factor at most c w_k.
+      The next kernel norm satisfies ‖Θ⁽ᵏ⁺¹⁾‖op ≤ (c w_k)² ‖Θ⁽ᵏ⁾‖op + a_k² + β².
+      Iterating both bounds in the layer equations
+      gives A' ≤ Q(A) ‖d_t‖_μ/√min_k n_k for a nondecreasing polynomial Q.
+      On A(0),D ≤ M, integration up to the first crossing of M+1 bounds
+      A(t) − A(0) by Q(M+1) M/√min_k n_k. For sufficiently large minimum
+      width this is less than one, so the bound holds through T. The scaled
+      displacements are summands of the increment. Tightness permits arbitrarily
+      small exceptional probability.
+  - id: direction
+    relation: supports
+    premises:
+      - {premise: {id: derivation.ntk, unit: setting}, role: assumption, origin: stated}
+      - {premise: {id: derivation.ntk, unit: layer-equations}, origin: stated}
+      - {premise: {id: derivation.ntk, unit: weight-bound}, origin: supplied}
+    conclusion: {id: derivation.ntk, unit: integral-bound}
+    applies_when: Full sequential limit
+    justification: >-
+      Jacot et al., A.2. The bound |σ'| ≤ c gives
+      D' ≤ c D sup_t ‖W_t‖op/√n. A product of tight quantities is tight.
+      The estimate controls the full limit. Applying P(L) requires a bound at fixed n.
+  - id: stop
+    relation: supports
+    premises:
+      - {premise: {id: derivation.ntk, unit: layer-equations}, origin: stated}
+    conclusion: {id: derivation.ntk, unit: stopped-flow}
+    applies_when: Each fixed n and R > 0
+    justification: >-
+      Supplied construction. The stopping time is the first time the accumulated
+      norm of d'_t reaches R, or T if it never reaches R. The stopped trajectory
+      follows the original subnetwork up to that time and freezes its parameters
+      thereafter. The induced direction before the stop and zero afterwards
+      generate this trajectory. Continuity of the accumulated integral gives
+      the bound R. Section 4.2 permits dependence on the full network.
+  - id: apply-hypothesis
+    relation: supports
+    premises:
+      - {premise: {id: derivation.ntk, unit: hypothesis}, role: assumption, origin: stated}
+      - {premise: {id: derivation.ntk, unit: stopped-flow}, origin: supplied}
+    conclusion: {id: derivation.ntk, unit: stopped-limit}
+    applies_when: Earlier widths tend to infinity sequentially with n and R fixed
+    justification: >-
+      Supplied application of P(L). The smaller network has fixed output dimension n,
+      the original Gaussian initialization and an integral bound independent of
+      every earlier width. The hypothesis applies to the stopped trajectory.
+  - id: smaller
+    relation: supports
+    premises:
+      - {premise: {id: derivation.ntk, unit: stopped-limit}, origin: supplied}
+      - {premise: {id: derivation.ntk, unit: stopped-flow}, origin: supplied}
+      - {premise: {id: derivation.ntk, unit: integral-bound}, origin: supplied}
+    conclusion: {id: derivation.ntk, unit: smaller-limit}
+    applies_when: Earlier widths first, then n, then R
+    justification: >-
+      Supplied comparison. For each ε > 0, the probability of E > ε is at most
+      P(sup_t ‖K_t^R − K_*‖op > ε) + P(D' ≥ R), since the paths agree on D' < R.
+      The first term tends to zero in the earlier widths at fixed n and R.
+      After taking the sequential upper limits in all widths, the second term
+      tends to zero as R tends to infinity by tightness.
+  - id: drift
+    relation: supports
+    premises:
+      - {premise: {id: derivation.ntk, unit: setting}, role: assumption, origin: stated}
+      - {premise: {id: derivation.ntk, unit: layer-equations}, origin: stated}
+      - {premise: {id: derivation.ntk, unit: weight-bound}, origin: supplied}
+      - {premise: {id: derivation.ntk, unit: smaller-limit}, origin: supplied}
+    conclusion: {id: derivation.ntk, unit: activation-bound}
+    applies_when: On the bounded event in activation-bound
+    justification: >-
+      Supplied finite-width estimates. All time suprema below cover [0,T].
+      Since K_* acts coordinatewise, its operator norm is independent of n.
+      Integration gives sup_t ‖z_t − z_0‖_μ ≤ (‖K_*‖op + 1)c M D.
+      Lipschitz continuity multiplies this bound by c for a_t − a_0.
+      Cauchy–Schwarz in the weight equation gives
+      sup_t ‖W_t − W_0‖F ≤ D sup_t ‖a_t‖_μ/√n ≤ C_M.
+      Each normalized displacement is therefore at most C_M/√n.
+  - id: factor
+    relation: supports
+    premises:
+      - {premise: {id: derivation.ntk, unit: setting}, role: assumption, origin: stated}
+      - {premise: {id: derivation.ntk, unit: layer-equations}, origin: stated}
+      - {premise: {id: derivation.ntk, unit: weight-bound}, origin: supplied}
+      - {premise: {id: derivation.ntk, unit: smaller-limit}, origin: supplied}
+      - {premise: {id: derivation.ntk, unit: activation-bound}, origin: supplied}
+    conclusion: {id: derivation.ntk, unit: factor-bound}
+    applies_when: On the bounded event in activation-bound
+    justification: >-
+      Supplied estimate. The two terms in z_t − z_0 are v_t = ∫₀ᵗ K_* d'_s ds and
+      r_t = ∫₀ᵗ (K_s − K_*) d'_s ds. The remainder satisfies
+      sup_t ‖r_t‖_μ ≤ E c M D. Since K_* acts separately on each coordinate,
+      sup_t ‖v_{t,i}‖_μ ≤ C_M (‖w_i(0)‖ + C_M)/√n by the weight displacement bound.
+      Each value on the dataset is bounded by √N times its empirical norm.
+      Thus n⁻¹ Σ_i ‖w_i(0)‖² |v_{t,i}(x)|² ≤ C_M/n by the fourth-moment bound.
+      The corresponding sum for r_t is at most C_M E² since
+      max_i ‖w_i(0)‖²/n ≤ ‖W_0‖F²/n ≤ √M.
+      The weight change contributes at most c‖W_t − W_0‖F/√n to ‖U_t − U_0‖op.
+      The mean value theorem bounds the contribution from σ' by
+      B (n⁻¹ Σ_i ‖w_i(0)‖² |z_{t,i}(x) − z_{0,i}(x)|²)¹ᐟ².
+      The bounds for v_t and r_t control this expression by C_M (n⁻¹ᐟ² + E).
+      Both estimates use the Frobenius norm to bound the operator norm.
+  - id: variation
+    relation: supports
+    premises:
+      - {premise: {id: derivation.ntk, unit: layer-equations}, origin: stated}
+      - {premise: {id: derivation.ntk, unit: weight-bound}, origin: supplied}
+      - {premise: {id: derivation.ntk, unit: smaller-limit}, origin: supplied}
+      - {premise: {id: derivation.ntk, unit: activation-bound}, origin: supplied}
+      - {premise: {id: derivation.ntk, unit: factor-bound}, origin: supplied}
+    conclusion: {id: derivation.ntk, unit: kernel-variation}
+    applies_when: Full sequential limit
+    justification: >-
+      Supplied comparison using the kernel identity in A.3. At finite width,
+      Θ_t(x,y) = U_t(x)ᵀ K_t(x,y) U_t(y) + (a_t(x)ᵀa_t(y)/n + β²) I_q,
+      where K_t(x,y) denotes the subnetwork kernel block. The bias term is constant.
+      The activation product changes by at most C_M/√n by Cauchy–Schwarz and
+      the drift bound. The inherited term changes by a sum of three differences,
+      one for each factor. Both outer factors have norm at most cM and
+      their changes satisfy factor-bound. The kernel operator has norm at most
+      ‖K_*‖op + 1 and its change has norm at most 2E. Multiplication by U_t
+      on the dataset has norm bounded by the maximum block norm. These bounds
+      give the stated estimate in operator norm. For any prescribed exceptional
+      probability, tightness and E tending to zero allow M to be chosen so the
+      bounded event has at least the complementary probability in the limit.
+      At fixed M the bound tends to zero in probability.
+  - id: kernel
+    relation: supports
+    premises:
+      - {premise: {id: derivation.ntk, unit: kernel-variation}, origin: supplied}
+      - {premise: {id: derivation.ntk, unit: initial}, role: assumption, origin: stated}
+    conclusion: {id: derivation.ntk, unit: step-bound}
+    applies_when: Depth L+1 in the full sequential limit
+    justification: >-
+      Supplied conclusion. The triangle inequality gives
+      sup_t ‖Θ_t − Θ∞⁽ᴸ⁺¹⁾ ⊗ I_q‖op ≤ sup_t ‖Θ_t − Θ_0‖op + ‖Θ_0 − Θ∞⁽ᴸ⁺¹⁾ ⊗ I_q‖op.
+      Theorem 1 controls the second term. Both tend to zero in probability.
+      The argument covers each admissible direction and
+      every fixed output dimension q.
+  - id: discharge
+    relation: supports
+    premises:
+      - {premise: {id: derivation.ntk, unit: hypothesis}, role: assumption, origin: stated}
+      - {premise: {id: derivation.ntk, unit: step-bound}, origin: supplied}
+    conclusion: {id: derivation.ntk, unit: successor}
+    applies_when: At the end of the induction segment
+    justification: >-
+      Supplied logical step. The proof of P(L+1) uses P(L) as a local hypothesis.
+      Implication introduction discharges this hypothesis and retains P(L) as
+      the antecedent of P(L) ⇒ P(L+1). The depth L was arbitrary, so universal
+      generalization yields the implication for every positive integer L.
+  - id: induct
+    relation: supports
+    premises:
+      - {premise: {id: derivation.ntk, unit: linear}, origin: stated}
+      - {premise: {id: derivation.ntk, unit: successor}, origin: supplied}
+    conclusion: {id: derivation.ntk, unit: constant}
+    applies_when: Every finite depth
+    justification: >-
+      Jacot et al., A.2. Mathematical induction uses P(1) and the universal
+      implication to establish P(j) for all positive integers j.
+  - id: result
+    relation: supports
+    premises:
+      - {premise: {id: derivation.ntk, unit: constant}, origin: supplied}
+    conclusion: {id: derivation.ntk, unit: result}
