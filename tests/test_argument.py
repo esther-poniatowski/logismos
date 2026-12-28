@@ -23,6 +23,23 @@ MEASUREMENT = {"id": "argument.measurement", "unit": "measured-effect"}
 SIMULATION = {"id": "argument.result", "unit": "support-simulation"}
 
 
+def test_argument_graph_declares_navigation_for_both_premise_forms() -> None:
+    """Keep the direction of a link independent of the presence of annotations."""
+    schema = yaml.safe_load((ROOT / "schemas/argument-graph.v1.schema.yml").read_text())
+    nodes = schema["properties"]["claims"]
+    edges = schema["properties"]["reasonings"]
+    assert nodes["x-graph-role"] == "nodes"
+    assert edges["x-graph-role"] == "edges"
+    assert nodes["items"]["properties"]["id"]["x-graph-role"] == "node-id"
+    fields = edges["items"]["properties"]
+    assert fields["conclusion"]["x-graph-role"] == "edge-target"
+    assert fields["relation"]["x-graph-role"] == "edge-kind"
+    assert fields["applies_when"]["x-graph-role"] == "edge-label"
+    short, annotated = schema["$defs"]["premise"]["oneOf"]
+    assert short["x-graph-role"] == "edge-source"
+    assert annotated["properties"]["premise"]["x-graph-role"] == "edge-source"
+
+
 def test_argument_shape() -> None:
     """Check reference shape and preserve evidence-only authoring."""
     schema = yaml.safe_load((ROOT / "schemas/argument.v1.schema.yml").read_text())

@@ -17,6 +17,7 @@ properties:
     title: label
     description: Enter the label used to cite this argument.
   claims:
+    x-graph-role: nodes
     type: array
     title: claims
     x-kind: records
@@ -31,6 +32,7 @@ properties:
         - statement
       properties:
         id:
+          x-graph-role: node-id
           $ref: "#/$defs/label"
         kind:
           title: kind
@@ -83,6 +85,7 @@ properties:
           value: false
           unit: false
   reasonings:
+    x-graph-role: edges
     type: array
     title: reasonings
     default: []
@@ -99,6 +102,7 @@ properties:
         id:
           $ref: "#/$defs/label"
         relation:
+          x-graph-role: edge-kind
           title: relation
           enum:
             - supports
@@ -114,6 +118,7 @@ properties:
             $ref: "#/$defs/premise"
             title: premise
         conclusion:
+          x-graph-role: edge-target
           $ref: "#/$defs/endpoint"
           title: conclusion
           description: Select the claim or recorded result that this reasoning concerns.
@@ -151,6 +156,7 @@ properties:
           pattern: \S
           description: Explain how the premises bear on the conclusion.
         applies_when:
+          x-graph-role: edge-label
           type: string
           title: applies when
           x-kind: markdown-line
@@ -181,6 +187,7 @@ $defs:
     oneOf:
       - $ref: "#/$defs/label"
         x-units: [claims]
+        x-graph-role: edge-source
         title: local claim
       - title: premise reference
         type: object
@@ -188,6 +195,7 @@ $defs:
         required: [premise]
         properties:
           premise:
+            x-graph-role: edge-source
             $ref: "#/$defs/endpoint"
             title: premise
             description: Select the claim or recorded unit used here.
