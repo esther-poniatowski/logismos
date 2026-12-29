@@ -8,8 +8,9 @@ from typing import Literal, NotRequired, TypedDict
 
 from anagraphe_read import Target
 
+from .cases import validate_cases
 from .derivation_impact import DependencyGraph, DerivationRecord, Routes, _checked_routes
-from .premises import Premise, RoleChoices, endpoint_target, premise_targets
+from .premises import Premise, RoleChoices, RolePolicy, endpoint_target, packaged_role_choices, premise_targets
 
 
 class SupportInput(TypedDict, total=False):
@@ -71,11 +72,14 @@ class Reasoning(TypedDict):
     presentation: NotRequired[Literal["formal", "prose", "asserted"]]
     conclusion: str | dict[str, str]
     applies_when: NotRequired[str]
+    use: NotRequired[Literal["apply", "combine"]]
+    result_case: NotRequired[list[str]]
 
 
 class ArgumentRecord(TypedDict):
     """Fields used by the report in a schema-valid argument record."""
 
+    _schema: NotRequired[str]
     id: str
     claims: list[ClaimRecord]
     reasonings: NotRequired[list[Reasoning]]
@@ -179,7 +183,7 @@ def report_support_impact(
     *,
     derivations: Mapping[str, Sequence[DerivationRecord]] | None = None,
     evidence: Mapping[str, Sequence[EvidenceRecord]] | None = None,
-    roles: RoleChoices | None = None,
+    roles: RolePolicy | None = None,
 ) -> tuple[ClaimImpact, ...]:
     """Report which recorded routes a rejected claim, reasoning, support, assumption, or step affects.
 
@@ -196,7 +200,7 @@ def report_support_impact(
         Schema-valid reusable evidence records grouped by repository.
 
     roles
-        Permitted roles by unit kind, read from the workspace graph schema when available.
+        Permitted roles by unit kind, or a reader selecting them by graph contract.
 
     Returns
     -------
@@ -244,7 +248,7 @@ def validated_dependencies(
     arguments: Mapping[str, Sequence[ArgumentRecord]],
     derivations: Mapping[str, Sequence[DerivationRecord]],
     evidence: Mapping[str, Sequence[EvidenceRecord]],
-    roles: RoleChoices | None,
+    roles: RolePolicy | None,
     *,
     failed: Target | None = None,
 ) -> tuple[list[_Claim], _Routes, tuple[Target, ...]]:
@@ -437,7 +441,7 @@ def _evidence_targets(
 
 def _collect(
     arguments: Mapping[str, Sequence[ArgumentRecord]], *, posits: set[Target] | None = None,
-    roles: RoleChoices | None = None,
+    roles: RolePolicy | None = None,
 ) -> tuple[list[_Claim], dict[Target, ArgumentUnitKind]]:
     kinds = {target: "posit" for target in posits or ()}
     kinds.update({
@@ -455,7 +459,10 @@ def _collect(
             address = Target.parse({"repository": repository, "id": record_id})
             _register(units, address, ArgumentUnitKind.RECORD)
             if "reasonings" in record:
-                claims.extend(_graph_conclusions(address, record, units, kinds, roles))
+                contract = record.get("_schema", "logismos:argument-graph@1")
+                choices = packaged_role_choices if roles is None else roles
+                allowed = choices(contract) if callable(choices) else choices
+                claims.extend(_graph_conclusions(address, record, units, kinds, allowed))
                 continue
             for index, claim in enumerate(record["claims"]):
                 target = _unit(address, claim.get("id"), units, ArgumentUnitKind.CLAIM)
@@ -483,6 +490,7 @@ def _graph_conclusions(
     kinds: Mapping[Target, str], roles: RoleChoices | None,
 ) -> list[_Claim]:
     """Group independent reasonings by conclusion, retaining each joint premise list."""
+    validate_cases(record, repository=address.repository)
     statements = {}
     for claim in record["claims"]:
         target = _unit(address, claim["id"], units, ArgumentUnitKind.CLAIM)

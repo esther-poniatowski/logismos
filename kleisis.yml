@@ -4,6 +4,7 @@ paths:
   registry: specs/schema-registry.yml
 exports:
   - logismos:argument-graph@1
+  - logismos:argument-graph@2
   - logismos:argument@1
   - logismos:derivation-detail@1
   - logismos:derivation@1

@@ -23,6 +23,7 @@ def record_workspace(tmp_path: Path) -> Path:
     contracts = {
         "logismos:argument@1": "schemas/argument.v1.schema.yml",
         "logismos:argument-graph@1": "schemas/argument-graph.v1.schema.yml",
+        "logismos:argument-graph@2": "schemas/argument-graph.v2.schema.yml",
         "logismos:derivation@1": "schemas/derivation.v1.schema.yml",
         "logismos:derivation-detail@1": "schemas/derivation-detail.v1.schema.yml",
     }

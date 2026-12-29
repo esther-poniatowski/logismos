@@ -5,6 +5,7 @@ from typing import Any, cast
 
 from anagraphe_read import Target
 
+from .cases import validate_cases
 from .derivation_impact import Dependency, DerivationRecord, derivation_routes
 from .premises import RoleChoices, premise_reference, premise_targets
 
@@ -47,6 +48,7 @@ def reconstruct_derivation(
     graph_id = detail["argument"]["id"]
     if graph.get("_schema") != GRAPH or graph.get("id") != graph_id:
         raise ValueError(f"{proof_id}: expected argument graph {graph_id}.")
+    validate_cases(graph, repository=repository)
     labels = [row["id"] for group in ("claims", "reasonings") for row in graph[group]]
     if len(set(labels)) != len(labels):
         raise ValueError(f"{graph_id}: duplicate claim or reasoning identifier.")

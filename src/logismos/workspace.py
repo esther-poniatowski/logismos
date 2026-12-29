@@ -13,7 +13,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
 from .derivation_impact import DerivationRecord, derivation_routes
-from .premises import RoleChoices, premise_reference, role_choices
+from .premises import GRAPH_SCHEMAS, RoleChoices, RolePolicy, premise_reference, role_choices
 from .proof_references import check_local_references
 from .reconstruction import DERIVATION, DETAIL, GRAPH, reconstruct_derivation
 from .support_impact import (
@@ -24,7 +24,8 @@ from .support_impact import (
 
 _ARGUMENT = "logismos:argument@1"
 _EVIDENCE = "logismos:evidence@1"
-_CONTRACTS = (_ARGUMENT, GRAPH, DERIVATION, DETAIL, _EVIDENCE)
+_ARGUMENTS = (_ARGUMENT, *GRAPH_SCHEMAS)
+_CONTRACTS = (*_ARGUMENTS, DERIVATION, DETAIL, _EVIDENCE)
 _OBSERVATION_SCHEMA = "https://github.com/esther-poniatowski/logismos/schemas/observation.v1.schema.yml"
 
 
@@ -36,7 +37,7 @@ class ArgumentWorkspace:
     arguments: Mapping[str, Sequence[ArgumentRecord]]
     derivations: Mapping[str, Sequence[DerivationRecord]]
     evidence: Mapping[str, Sequence[EvidenceRecord]] = field(default_factory=dict)
-    roles: RoleChoices | None = None
+    roles: RolePolicy | None = None
 
     def validate_references(self) -> tuple[Target, ...]:
         """Check internal references and return targets for the consuming repository to resolve."""
@@ -69,13 +70,14 @@ def load_argument_workspace(
 
     read = cache(_record_reader(repository))
     selected = read(argument)
-    if selected is None or selected[0] not in (_ARGUMENT, GRAPH):
+    if selected is None or selected[0] not in _ARGUMENTS:
         raise ValueError(f"Argument {argument.id} is unavailable.")
     validator = _validators(repository.root, repository.schema_registry)
     arguments, derivations, evidence = _linked_records(argument, read, validator)
-    roles = role_choices(validator(GRAPH).schema) if any(
-        "reasonings" in record for records in arguments.values() for record in records
-    ) else None
+    @cache
+    def roles(contract: str) -> RoleChoices:
+        return role_choices(validator(contract).schema)
+
     return ArgumentWorkspace(argument, arguments, derivations, evidence, roles)
 
 
@@ -131,12 +133,12 @@ def open_argument_unit_resolver(
     @cache
     def units(address: Target) -> dict[Target, ArgumentUnitKind]:
         loaded = read(address)
-        if loaded is None or loaded[0] not in (_ARGUMENT, GRAPH):
+        if loaded is None or loaded[0] not in _ARGUMENTS:
             return {}
         record = loaded[1]
         _validate_record(address, record, validator(loaded[0]))
         assert address.repository is not None
-        roles = role_choices(validator(GRAPH).schema) if loaded[0] == GRAPH else None
+        roles = role_choices(validator(loaded[0]).schema) if loaded[0] in GRAPH_SCHEMAS else None
         _, kinds = _collect({address.repository: [cast(ArgumentRecord, record)]}, roles=roles)
         return kinds
 
@@ -203,7 +205,7 @@ def _linked_records(
             record = _reconstruct(address, record, read, validator)
         elif contract == DERIVATION:
             check_local_references(address, record)
-        if contract == GRAPH:
+        if contract in GRAPH_SCHEMAS:
             arguments[address.repository].append(cast(ArgumentRecord, record))
             references = [
                 endpoint for reasoning in record["reasonings"]

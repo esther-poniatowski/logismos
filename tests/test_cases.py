@@ -1,0 +1,311 @@
+"""Case completeness for two independent constructions and their joint result."""
+
+from pathlib import Path
+
+import pytest
+import yaml
+from anagraphe_read import Target
+from logismos import report_support_impact
+from logismos.workspace import load_argument_workspace
+
+
+@pytest.fixture
+def graph() -> dict:
+    """Supply a fixed example, a restricted rule and a transformed example."""
+    dimensions = ["device", "input", "test"]
+    claims = [
+        {"id": "base", "kind": "construction", "statement": "The original device takes x.",
+         "scope": [{"quantifier": "fixed", "objects": ["original", "x"]}]},
+        {"id": "trial", "kind": "construction", "statement": "Use the reference test.",
+         "scope": [{"quantifier": "fixed", "objects": ["reference"]}]},
+        {"id": "adjusted", "kind": "construction", "statement": "The revised device takes x.",
+         "scope": [{"quantifier": "fixed", "objects": ["revised", "x", "reference"]}]},
+        {"id": "limit", "kind": "proposition", "statement": "The test is defined for this input."},
+        {"id": "rule", "kind": "proposition", "statement": "The bound applies on the test domain.",
+         "scope": [{"quantifier": "each", "variables": dimensions,
+                    "extent": "restricted", "condition": "domain"}]},
+        {"id": "open", "kind": "proposition", "statement": "The bound may extend further.",
+         "scope": [{"quantifier": "each", "variables": dimensions, "extent": "undecided"}]},
+        {"id": "first", "kind": "proposition", "statement": "One device exceeds the bound.",
+         "scope": [{"quantifier": "some", "variables": dimensions,
+                    "extent": "restricted", "condition": "domain"}]},
+        {"id": "second", "kind": "proposition", "statement": "One device attains the bound.",
+         "scope": [{"quantifier": "fixed", "objects": ["reference"]},
+                   {"quantifier": "some", "variables": ["device", "input"], "extent": "unrestricted"}]},
+        {"id": "summary", "kind": "proposition", "statement": "Both outcomes occur."},
+        {"id": "summary-two", "kind": "proposition", "statement": "The outcomes can differ."},
+    ]
+    return {
+        "_schema": "logismos:argument-graph@2", "id": "argument.example", "claims": claims,
+        "variables": [{"id": name, "meaning": name} for name in dimensions],
+        "objects": [
+            {"id": "original", "variable": "device", "source": "base"},
+            {"id": "revised", "variable": "device", "source": "adjusted"},
+            {"id": "x", "variable": "input", "source": "base"},
+            {"id": "reference", "variable": "test", "source": "trial"},
+            {"id": "d", "variable": "device"}, {"id": "i", "variable": "input"},
+            {"id": "t", "variable": "test"},
+        ],
+        "conditions": [{"id": "domain", "claim": "limit", "parameters": ["input", "test"]}],
+        "reasonings": [
+            {"id": "exceed", "relation": "supports", "use": "apply", "conclusion": "first",
+             "result_case": ["original", "x", "reference"],
+             "premises": [
+                 {"premise": "base", "role": "witness", "case": ["original", "x"]},
+                 {"premise": "trial", "role": "witness", "case": ["reference"]},
+                 {"premise": "limit", "case": ["reference", "x"]},
+                 {"premise": "rule", "case": ["original", "x", "reference"]},
+             ]},
+            {"id": "attain", "relation": "supports", "use": "apply", "conclusion": "second",
+             "result_case": ["revised", "x", "reference"],
+             "premises": [
+                 {"premise": "base", "case": ["original", "x"]},
+                 {"premise": "adjusted", "role": "witness", "case": ["revised", "x", "reference"]},
+                 {"premise": "rule", "case": ["revised", "x", "reference"]},
+             ]},
+            {"id": "extend", "relation": "supports", "use": "apply", "conclusion": "open",
+             "result_case": ["d", "i", "t"], "premises": [{"premise": "rule", "case": ["d", "i", "t"]}]},
+            {"id": "combine", "relation": "supports", "use": "combine",
+             "premises": ["first", "second"], "conclusion": "summary"},
+            {"id": "combine-two", "relation": "supports", "use": "combine",
+             "premises": [{"premise": "first"}, {"premise": "second"}], "conclusion": "summary-two"},
+        ],
+    }
+
+
+def _report(graph: dict) -> tuple:
+    """Exercise the reader that also supplies the CLI with dependencies."""
+    return report_support_impact(
+        {"audit": [graph]}, Target("audit", graph["id"], "adjusted"),
+    )
+
+
+def _workspace(root: Path, graph: dict):
+    """Resolve the selected graph through the same registry as the CLI."""
+    config = {
+        "_schema": "anagraphe:configuration@4", "repository": {"id": "audit"},
+        "targets": {"records": {"registry": "registry.yml"}},
+    }
+    (root / "anagraphe.yml").write_text(yaml.safe_dump(config))
+    (root / "argument.yml").write_text(yaml.safe_dump(graph, sort_keys=False))
+    return load_argument_workspace(root, Target(id=graph["id"]))
+
+
+def test_structured_graph_in_workspace(record_workspace: Path, graph: dict) -> None:
+    """Both readers follow the same witnesses and preserve the independent result."""
+    workspace = _workspace(record_workspace, graph)
+    assert workspace.validate_references() == ()
+    assert workspace.support_impact(Target(id=graph["id"], unit="adjusted")) == _report(graph)
+    graph["reasonings"][0]["premises"][0]["case"] = ["revised", "x"]
+    with pytest.raises(ValueError, match="requires original"):
+        _workspace(record_workspace, graph).validate_references()
+
+
+@pytest.mark.parametrize("group", [
+    {"quantifier": "fixed", "variables": ["device"]},
+    {"quantifier": "some", "variables": ["device"]},
+    {"quantifier": "each", "variables": ["device"], "extent": "restricted"},
+    {"quantifier": "each", "variables": ["device"], "extent": "undecided", "condition": "domain"},
+])
+def test_scope_shape(record_workspace: Path, graph: dict, group: dict) -> None:
+    """Reject missing or incompatible fields before tracing a case."""
+    graph["claims"][0]["scope"] = [group]
+    with pytest.raises(ValueError, match=r"claims\.0\.scope\.0"):
+        _workspace(record_workspace, graph)
+
+
+def test_role_choices_follow_each_graph(record_workspace: Path, graph: dict) -> None:
+    """A linked graph retains its own role declarations across contract versions."""
+    original = {
+        "_schema": "logismos:argument-graph@1", "id": "argument.original",
+        "claims": [{"id": "prior", "kind": "construction", "statement": "A device.", "scope": "A trial."}],
+        "reasonings": [],
+    }
+    (record_workspace / "original.yml").write_text(yaml.safe_dump(original))
+    graph["reasonings"][-1]["premises"].append({"premise": {"id": original["id"], "unit": "prior"}})
+    assert _workspace(record_workspace, graph).validate_references() == ()
+    graph["reasonings"][1]["premises"][0]["role"] = "assumption"
+    with pytest.raises(ValueError, match="assumption.*construction"):
+        _workspace(record_workspace, graph).validate_references()
+
+
+def test_whole_results_keep_separate_witnesses(graph: dict) -> None:
+    """The two independent devices may share an input without sharing an identity."""
+    assert [item.claim.unit for item in _report(graph)] == ["second", "summary", "summary-two"]
+    assert graph["claims"][5]["scope"][0]["extent"] == "undecided"
+
+
+@pytest.mark.parametrize(("edge", "premise", "selection", "missing"), [
+    (0, 2, ["reference"], "input"),
+    (0, 3, None, "device"),
+    (1, 0, ["x"], "device"),
+    (1, None, None, "device"),
+    (1, 2, ["revised"], "input"),
+    (1, None, ["revised", "x"], "test"),
+    (0, 1, None, "test"),
+])
+def test_omissions(graph: dict, edge: int, premise: int | None,
+                   selection: list[str] | None, missing: str) -> None:
+    """A missing field and a partial selection both leave a required variable unbound."""
+    row = graph["reasonings"][edge]
+    target, key = (row, "result_case") if premise is None else (row["premises"][premise], "case")
+    if selection is None:
+        del target[key]
+    else:
+        target[key] = selection
+    with pytest.raises(ValueError, match=missing):
+        _report(graph)
+
+
+@pytest.mark.parametrize(("edge", "premise", "selection", "diagnostic"), [
+    (0, 0, ["revised", "x"], "original"),
+    (0, 3, ["revised", "x", "reference"], "original"),
+    (1, 2, ["revised", "original", "x", "reference"], "device"),
+    (1, None, ["original", "x", "reference"], "revised"),
+    (1, None, ["revised", "x", "t"], "reference"),
+    (1, 0, ["original", "i"], "x"),
+    (3, None, ["original", "x", "reference"], "requires apply"),
+    (4, 0, ["original", "x", "reference"], "requires apply"),
+])
+def test_case_conflicts(graph: dict, edge: int, premise: int | None,
+                        selection: list[str], diagnostic: str) -> None:
+    """Reject substitutions, competing identities and a case attached to a whole result."""
+    row = graph["reasonings"][edge]
+    target, key = (row, "result_case") if premise is None else (row["premises"][premise], "case")
+    target[key] = selection
+    with pytest.raises(ValueError, match=diagnostic):
+        _report(graph)
+
+
+def test_witness_must_supply_the_selected_device(graph: dict) -> None:
+    """The presence of the original construction alone cannot supply its revision."""
+    del graph["reasonings"][1]["premises"][1]["role"]
+    with pytest.raises(ValueError, match="witness"):
+        _report(graph)
+
+
+@pytest.fixture
+def assumed_case(graph: dict) -> dict:
+    """Choose a device and input for a test assumed to satisfy the domain restriction."""
+    row = graph["reasonings"][0]
+    del row["premises"][1]
+    row["premises"][1] = {"premise": "limit", "role": "assumption", "case": ["t", "x"]}
+    row["premises"][2]["case"] = ["original", "x", "t"]
+    row["result_case"] = ["original", "x", "t"]
+    return graph
+
+
+def test_restricted_parameter_from_assumption(record_workspace: Path, assumed_case: dict) -> None:
+    """A general test can be assumed admissible without citing a particular test construction."""
+    workspace = _workspace(record_workspace, assumed_case)
+    assert workspace.validate_references() == ()
+    assert workspace.support_impact(Target(id=assumed_case["id"], unit="trial")) == ()
+    affected = workspace.support_impact(Target(id=assumed_case["id"], unit="limit"))
+    assert [item.claim.unit for item in affected] == ["first", "summary", "summary-two"]
+
+
+@pytest.mark.parametrize("change", ["absent", "unmarked", "unrelated", "unrestricted", "constructed"])
+def test_assumption_cannot_replace_a_witness(assumed_case: dict, change: str) -> None:
+    """Only the declared restriction can supply its own general parameters."""
+    row = assumed_case["reasonings"][0]
+    if change == "absent":
+        del row["premises"][1]
+    elif change == "unmarked":
+        del row["premises"][1]["role"]
+    elif change == "unrelated":
+        row["premises"][2]["role"] = "assumption"
+        del row["premises"][1]
+    elif change == "unrestricted":
+        scope = assumed_case["claims"][6]["scope"][0]
+        del scope["condition"]
+        scope["extent"] = "unrestricted"
+    else:
+        for case in [row["result_case"], *(p["case"] for p in row["premises"])]:
+            if "t" in case:
+                case[case.index("t")] = "reference"
+    with pytest.raises(ValueError, match="witness for test"):
+        _report(assumed_case)
+
+
+def test_assumption_must_match_the_selected_case(assumed_case: dict) -> None:
+    """The restriction must apply to the same test and input as the conclusion."""
+    assumed_case["reasonings"][0]["premises"][1]["case"] = ["reference", "x"]
+    with pytest.raises(ValueError, match="limit must use t for test"):
+        _report(assumed_case)
+
+
+def test_restriction_cannot_supply_an_unmentioned_variable(assumed_case: dict) -> None:
+    """The admissible test does not supply a device."""
+    del assumed_case["reasonings"][0]["premises"][0]["role"]
+    with pytest.raises(ValueError, match="witness for device"):
+        _report(assumed_case)
+
+
+def test_condition_requires_available_parameters(graph: dict) -> None:
+    """The restriction cannot depend on a variable introduced by a later group."""
+    graph["claims"][4]["scope"] = [
+        {"quantifier": "each", "variables": ["input"], "extent": "restricted", "condition": "domain"},
+        {"quantifier": "each", "variables": ["test"], "extent": "unrestricted"},
+    ]
+    with pytest.raises(ValueError, match="test"):
+        _report(graph)
+
+
+def test_qualified_local_premise_requires_its_case(graph: dict) -> None:
+    """Changing the spelling of a local reference preserves its requirements."""
+    premise = graph["reasonings"][0]["premises"][2]
+    premise["premise"] = {"id": graph["id"], "unit": "limit"}
+    del premise["case"]
+    with pytest.raises(ValueError, match="input"):
+        _report(graph)
+
+
+def test_diagnostics_name_the_omitted_fields(graph: dict) -> None:
+    """The form receives all omissions, including fields absent from the source."""
+    from logismos import case_issues
+
+    del graph["reasonings"][0]["premises"][3]["case"]
+    del graph["reasonings"][1]["result_case"]
+    issues = case_issues(graph)
+    assert {issue["path"] for issue in issues} == {
+        "reasonings[0].premises[3].case", "reasonings[1].result_case",
+    }
+    assert all(issue["severity"] == "error" and "device" in issue["message"] for issue in issues)
+
+
+def test_condition_cannot_restrict_itself(graph: dict) -> None:
+    """The predicate cannot be the source of its own restriction."""
+    graph["conditions"][0]["claim"] = "rule"
+    with pytest.raises(ValueError, match="itself"):
+        _report(graph)
+
+
+def test_case_cannot_bypass_a_missing_scope(graph: dict) -> None:
+    """An application requires a declaration even when the selection is also missing."""
+    del graph["claims"][7]["scope"]
+    del graph["reasonings"][1]["result_case"]
+    with pytest.raises(ValueError, match="scope"):
+        _report(graph)
+
+
+def test_competing_witnesses_are_not_one_device(graph: dict) -> None:
+    """Distinct fixed devices can be premises, but cannot both witness one variable."""
+    graph["reasonings"][1]["premises"][0]["role"] = "witness"
+    with pytest.raises(ValueError, match="original"):
+        _report(graph)
+
+
+def test_missing_case_on_shorthand_premise(graph: dict) -> None:
+    """The shorthand spelling cannot bypass a required case."""
+    graph["reasonings"][0]["premises"][3] = "rule"
+    with pytest.raises(ValueError, match="device"):
+        _report(graph)
+
+
+def test_draft_with_missing_object_declaration(graph: dict) -> None:
+    """Missing declarations must yield diagnostics while a record is being edited."""
+    from logismos import case_issues
+
+    graph["objects"][0]["variable"] = None
+    issues = case_issues(graph, instance=graph, path="", file="argument.yml")
+    assert any("original" in issue["message"] for issue in issues)

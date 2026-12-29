@@ -1,6 +1,6 @@
 """Read the endpoint of a premise independently of its use in a reasoning."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from functools import cache
 from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict
@@ -18,12 +18,18 @@ class PremiseUse(TypedDict):
     premise: Dependency
     role: NotRequired[str]
     origin: NotRequired[Literal["stated", "supplied"]]
+    case: NotRequired[list[str]]
 
 
 Premise = Dependency | PremiseUse
 
 
 RoleChoices = Mapping[str, frozenset[str]]
+RolePolicy = RoleChoices | Callable[[str], RoleChoices]
+GRAPH_SCHEMAS = {
+    "logismos:argument-graph@1": "argument-graph.v1.schema.yml",
+    "logismos:argument-graph@2": "argument-graph.v2.schema.yml",
+}
 
 
 def role_choices(schema: Mapping[str, Any]) -> RoleChoices:
@@ -37,13 +43,13 @@ def role_choices(schema: Mapping[str, Any]) -> RoleChoices:
 
 
 @cache
-def packaged_role_choices() -> RoleChoices:
+def packaged_role_choices(contract: str = "logismos:argument-graph@1") -> RoleChoices:
     """Use the bundled schema when checking records outside a workspace."""
     package = Path(__file__).resolve().parent
     schemas = package / "schemas"
     if not schemas.is_dir():
         schemas = package.parents[1] / "schemas"
-    return role_choices(yaml.safe_load((schemas / "argument-graph.v1.schema.yml").read_text()))
+    return role_choices(yaml.safe_load((schemas / GRAPH_SCHEMAS[contract]).read_text()))
 
 
 def premise_reference(value: Premise) -> Dependency:

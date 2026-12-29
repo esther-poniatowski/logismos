@@ -1,0 +1,491 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: https://github.com/esther-poniatowski/logismos/schemas/argument-graph.v2.schema.yml
+title: Argument graph
+type: object
+x-identifier: id
+additionalProperties: false
+required:
+  - _schema
+  - id
+  - claims
+  - reasonings
+properties:
+  _schema:
+    const: logismos:argument-graph@2
+  id:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/record-id
+    title: label
+    description: Enter the label used to cite this argument.
+  claims:
+    x-graph-role: nodes
+    type: array
+    title: claims
+    x-kind: records
+    default: []
+    items:
+      type: object
+      x-identifier: id
+      additionalProperties: false
+      required:
+        - id
+        - kind
+        - statement
+      properties:
+        id:
+          x-graph-role: node-id
+          $ref: "#/$defs/label"
+        kind:
+          title: kind
+          enum:
+            - proposition
+            - observation
+            - measurement
+            - construction
+        statement:
+          type: string
+          title: statement
+          x-kind: markdown
+          pattern: \S
+          description: State the claim once, where it can be cited.
+        parameters:
+          $ref: "#/$defs/variables"
+          title: parameters
+          description: Select the variables this statement uses when its quantifiers are implicit.
+        scope:
+          type: array
+          title: scope
+          x-kind: records
+          minItems: 1
+          description: Add groups in order. A later choice may depend on earlier choices.
+          items:
+            type: object
+            additionalProperties: false
+            required: [quantifier]
+            properties:
+              quantifier:
+                title: cases
+                oneOf:
+                  - const: each
+                    title: for each
+                    description: The claim holds for every admissible choice.
+                  - const: some
+                    title: there exists
+                    description: One joint choice suffices.
+                  - const: fixed
+                    title: fixed example
+                    description: Select the specific objects in this example.
+              variables:
+                $ref: "#/$defs/variables"
+                title: variables
+                description: Select the variables chosen together.
+              extent:
+                title: restriction
+                oneOf:
+                  - const: undecided
+                    title: undecided
+                    description: The extent of this claim remains open.
+                  - const: unrestricted
+                    title: unrestricted
+                    description: Allow every choice in the declared domains.
+                  - const: restricted
+                    title: restricted
+                    description: Select the condition that limits the choices.
+              condition:
+                type: string
+                title: condition
+                x-kind: choice
+                x-units: [conditions]
+                description: Select a condition whose parameters are available at this step.
+              objects:
+                $ref: "#/$defs/objects"
+                title: fixed objects
+            if:
+              properties:
+                quantifier: { const: fixed }
+            then:
+              required: [objects]
+              properties:
+                variables: false
+                extent: false
+                condition: false
+            else:
+              required: [variables, extent]
+              properties:
+                objects: false
+              if:
+                properties:
+                  extent: { const: restricted }
+              then:
+                required: [condition]
+              else:
+                properties:
+                  condition: false
+            x-rules:
+              - { check: required-when, field: objects, when: { field: quantifier, equals: fixed } }
+              - { check: forbidden-when, field: variables, when: { field: quantifier, equals: fixed } }
+              - { check: forbidden-when, field: extent, when: { field: quantifier, equals: fixed } }
+              - { check: required-when, field: variables, when: { field: quantifier, equals: each } }
+              - { check: required-when, field: variables, when: { field: quantifier, equals: some } }
+              - { check: required-when, field: extent, when: { field: quantifier, equals: each } }
+              - { check: required-when, field: extent, when: { field: quantifier, equals: some } }
+              - { check: forbidden-when, field: objects, when: { field: quantifier, equals: each } }
+              - { check: forbidden-when, field: objects, when: { field: quantifier, equals: some } }
+              - { check: required-when, field: condition, when: { field: extent, equals: restricted } }
+              - { check: forbidden-when, field: condition, when: { field: extent, equals: undecided } }
+              - { check: forbidden-when, field: condition, when: { field: extent, equals: unrestricted } }
+              - { check: forbidden-when, field: condition, when: { field: quantifier, equals: fixed } }
+        source:
+          type: string
+          title: source
+          x-kind: markdown-line
+          pattern: \S
+          description: Give the source and location when known.
+        quantity:
+          type: string
+          title: quantity
+          pattern: \S
+        value:
+          type: number
+          title: value
+        unit:
+          type: string
+          title: unit
+          pattern: \S
+      if:
+        properties:
+          kind:
+            const: measurement
+      then:
+        required:
+          - quantity
+          - value
+          - unit
+      else:
+        properties:
+          quantity: false
+          value: false
+          unit: false
+  reasonings:
+    x-graph-role: edges
+    type: array
+    title: reasonings
+    default: []
+    items:
+      type: object
+      x-identifier: id
+      additionalProperties: false
+      required:
+        - id
+        - relation
+        - premises
+        - conclusion
+      properties:
+        id:
+          $ref: "#/$defs/label"
+        relation:
+          x-graph-role: edge-kind
+          title: relation
+          enum:
+            - supports
+            - tests
+            - refutes
+        premises:
+          type: array
+          title: premises
+          description: Add the premises used together. Use a local label or select a reference. Record its role or origin when relevant.
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: "#/$defs/premise"
+            title: premise
+        conclusion:
+          x-graph-role: edge-target
+          $ref: "#/$defs/endpoint"
+          title: conclusion
+          description: Select the claim or recorded result that this reasoning concerns.
+        method:
+          title: method
+          enum:
+            - analytical
+            - numerical
+            - empirical
+            - explanatory
+        presentation:
+          title: presentation
+          description: How does the source present this inference?
+          oneOf:
+            - const: formal
+              title: formal proof
+              description: The source gives a proof step by step. Check each step and the result.
+            - const: prose
+              title: prose argument
+              description: The source argues in words. Check the transition for gaps.
+            - const: asserted
+              title: asserted inference
+              description: The source says the conclusion follows without explaining why.
+        role:
+          title: example role
+          enum:
+            - counterexample
+            - witness
+            - boundary-case
+          description: State how an example is used in this reasoning.
+        justification:
+          type: string
+          title: justification
+          x-kind: markdown
+          pattern: \S
+          description: Explain how the premises bear on the conclusion.
+        applies_when:
+          x-graph-role: edge-label
+          type: string
+          title: applies when
+          x-kind: markdown-line
+          pattern: \S
+          description: State any condition that limits this reasoning.
+        use:
+          title: use of premises
+          oneOf:
+            - const: combine
+              title: combine results
+              description: Use each result as a whole. Each result keeps its own witnesses.
+            - const: apply
+              title: apply to a case
+              description: Select the objects used by each premise and the conclusion.
+        result_case:
+          $ref: "#/$defs/objects"
+          title: case for the conclusion
+          description: Select fixed objects and witnesses. For a restricted choice, use a general parameter when the premise stating the restriction is an assumption for this case.
+          x-rules:
+            - check: choices-from
+              reference: conclusion
+              candidates: objects[*].id
+              within:
+                rows: reasonings[*].premises[*]
+                when: { field: role, equals: witness }
+                values: case
+                otherwise_without: source
+              sources:
+                - key: claims[*].id
+                  values: scope[*].objects[*]
+                - key: claims[*].id
+                  values: scope[*].variables[*]
+                  match: variable
+                - key: claims[*].id
+                  values: parameters[*]
+                  match: variable
+      if:
+        required: [use]
+        properties:
+          use: { const: apply }
+      then:
+        required: [result_case]
+      else:
+        properties:
+          result_case: false
+          premises:
+            items:
+              not:
+                type: object
+                anyOf:
+                  - required: [case]
+                  - required: [role]
+                    properties:
+                      role: { const: witness }
+    x-kind: records
+  variables:
+    type: array
+    title: case variables
+    x-kind: records
+    description: Declare each variable once. Reuse its label when two claims concern the same kind of object.
+    items:
+      type: object
+      x-identifier: id
+      additionalProperties: false
+      required:
+        - id
+        - meaning
+      properties:
+        id:
+          $ref: "#/$defs/label"
+        meaning:
+          type: string
+          title: meaning
+          x-kind: markdown-line
+          description: Name the object that varies.
+  objects:
+    title: objects
+    type: array
+    x-kind: records
+    x-collapsed: true
+    description: Name a particular object or a shared parameter once. Select its label wherever it occurs.
+    items:
+      type: object
+      x-identifier: id
+      additionalProperties: false
+      required: [id, variable]
+      properties:
+        id: { $ref: "#/$defs/label" }
+        variable:
+          title: variable
+          type: string
+          x-kind: choice
+          x-units: [variables]
+        source:
+          title: construction
+          type: string
+          x-kind: choice
+          x-units: [claims]
+          description: Select the construction that supplies this object. Leave empty for a general parameter.
+  conditions:
+    title: conditions
+    type: array
+    x-kind: records
+    x-collapsed: true
+    description: Register a claim as a condition and identify its parameters.
+    items:
+      type: object
+      x-identifier: id
+      additionalProperties: false
+      required: [id, claim, parameters]
+      properties:
+        id: { $ref: "#/$defs/label" }
+        claim:
+          title: claim
+          type: string
+          x-kind: choice
+          x-units: [claims]
+        parameters:
+          title: parameters
+          $ref: "#/$defs/variables"
+
+x-rules:
+  - check: required-when
+    field: claims[*].quantity
+    when:
+      field: claims[*].kind
+      equals: measurement
+  - check: required-when
+    field: claims[*].value
+    when:
+      field: claims[*].kind
+      equals: measurement
+  - check: required-when
+    field: claims[*].unit
+    when:
+      field: claims[*].kind
+      equals: measurement
+$defs:
+  label:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/unit-id
+    title: label
+  premise:
+    oneOf:
+      - $ref: "#/$defs/label"
+        x-units:
+          - claims
+        x-graph-role: edge-source
+        title: local claim
+      - title: premise reference
+        type: object
+        additionalProperties: false
+        required:
+          - premise
+        properties:
+          premise:
+            x-graph-role: edge-source
+            $ref: "#/$defs/endpoint"
+            title: premise
+            description: Select the claim or recorded unit used here.
+          role:
+            $ref: "#/$defs/premise-role"
+          origin:
+            title: origin
+            description: Who supplies this premise for this inference?
+            oneOf:
+              - const: stated
+                title: stated
+                description: The source states the premise. Cite the passage when known.
+              - const: supplied
+                title: supplied
+                description: The reconstruction supplies an unstated premise. Ask whether the source intended it.
+          case:
+            $ref: "#/$defs/objects"
+            title: objects used here
+            description: Select the objects this premise concerns. Reuse a label only when the premises refer to the same object.
+            x-rules:
+              - check: choices-from
+                reference: premise
+                candidates: objects[*].id
+                within: reasonings[*].result_case
+                sources:
+                  - key: claims[*].id
+                    values: scope[*].objects[*]
+                  - key: claims[*].id
+                    values: scope[*].variables[*]
+                    match: variable
+                  - key: claims[*].id
+                    values: parameters[*]
+                    match: variable
+                  - key: conditions[*].claim
+                    values: parameters[*]
+                    match: variable
+  premise-role:
+    title: role
+    description: How does this reasoning use the premise?
+    x-unit-choices:
+      reference: premise
+      sources:
+        - contract: logismos:argument-graph@2
+          collection: claims
+          field: kind
+        - contract: logismos:derivation-detail@1
+          collection: posits
+          value: posit
+      by_kind:
+        proposition:
+          - definition
+          - assumption
+        construction:
+          - witness
+        posit:
+          - assumption
+    oneOf:
+      - const: definition
+        title: definition
+        description: The proposition stipulates a meaning. Check whether it captures the intended concept.
+      - const: assumption
+        title: assumption
+        description: The reasoning takes this proposition as a starting point. Check its justification and scope.
+      - const: witness
+        title: witness
+        description: This construction supplies objects for the conclusion. Select the objects it supplies under objects used here.
+  endpoint:
+    oneOf:
+      - $ref: "#/$defs/label"
+        x-units:
+          - claims
+      - $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/target
+        required:
+          - id
+          - unit
+  variables:
+    type: array
+    uniqueItems: true
+    minItems: 1
+    x-kind: choices
+    items:
+      type: string
+      x-kind: choice
+      x-units:
+        - variables
+
+  objects:
+    type: array
+    uniqueItems: true
+    minItems: 1
+    x-kind: choices
+    items:
+      type: string
+      x-kind: choice
+      x-units: [objects]
