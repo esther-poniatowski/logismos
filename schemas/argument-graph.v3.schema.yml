@@ -1,0 +1,278 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: https://github.com/esther-poniatowski/logismos/schemas/argument-graph.v3.schema.yml
+title: Argument graph
+type: object
+x-identifier: id
+additionalProperties: false
+required:
+- _schema
+- id
+- claim_set
+- reasonings
+properties:
+  _schema:
+    const: logismos:argument-graph@3
+  id:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/record-id
+    title: label
+    description: Enter the label used to cite this argument.
+  claim_set:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/target
+    x-target-contract:
+    - logismos:claims@1
+    title: claims
+    required:
+    - id
+    properties:
+      unit: false
+  reasonings:
+    x-graph-role: edges
+    type: array
+    title: reasonings
+    default: []
+    items:
+      type: object
+      x-identifier: id
+      additionalProperties: false
+      required:
+      - id
+      - relation
+      - premises
+      - conclusion
+      properties:
+        id:
+          $ref: '#/$defs/label'
+        relation:
+          x-graph-role: edge-kind
+          title: relation
+          enum:
+          - supports
+          - tests
+          - refutes
+        premises:
+          type: array
+          title: premises
+          description: Select the claims used together. Record their role and origin
+            when relevant.
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/$defs/premise'
+            title: premise
+        conclusion:
+          x-graph-role: edge-target
+          $ref: '#/$defs/endpoint'
+          title: conclusion
+          description: Select the claim that this reasoning concerns.
+        method:
+          title: method
+          enum:
+          - analytical
+          - numerical
+          - empirical
+          - explanatory
+        presentation:
+          title: presentation
+          description: How does the source present this inference?
+          oneOf:
+          - const: formal
+            title: formal proof
+            description: The source gives a proof step by step. Check each step and
+              the result.
+          - const: prose
+            title: prose argument
+            description: The source argues in words. Check the transition for gaps.
+          - const: asserted
+            title: asserted inference
+            description: The source says the conclusion follows without explaining
+              why.
+        role:
+          title: example role
+          enum:
+          - counterexample
+          - witness
+          - boundary-case
+          description: State how an example is used in this reasoning.
+        justification:
+          type: string
+          title: justification
+          x-kind: markdown
+          pattern: \S
+          description: Explain how the premises bear on the conclusion.
+        applies_when:
+          x-graph-role: edge-label
+          type: string
+          title: applies when
+          x-kind: markdown-line
+          pattern: \S
+          description: State any condition that limits this reasoning.
+        use:
+          title: use of premises
+          oneOf:
+          - const: combine
+            title: combine results
+            description: Use each result as a whole. Each result keeps its own witnesses.
+          - const: apply
+            title: apply to a case
+            description: Select the objects used by each premise and the conclusion.
+        result_case:
+          $ref: '#/$defs/objects'
+          title: case for the conclusion
+          description: Select fixed objects and witnesses. For a restricted choice,
+            use a general parameter when the premise stating the restriction is an
+            assumption for this case.
+          x-rules:
+          - check: choices-from
+            reference: conclusion
+            candidates: objects[*].id
+            within:
+              rows: reasonings[*].premises[*]
+              when:
+                field: role
+                equals: witness
+              values: case
+              otherwise_without: source
+              reference: premise
+            sources:
+            - key: claims[*].id
+              values: scope[*].objects[*]
+            - key: claims[*].id
+              values: scope[*].variables[*]
+              match: variable
+            - key: claims[*].id
+              values: parameters[*]
+              match: variable
+            linked:
+            - path: claim_set
+              contract: logismos:claims@1
+            - path: cases
+              contract: logismos:case-definitions@1
+      if:
+        required:
+        - use
+        properties:
+          use:
+            const: apply
+      then:
+        required:
+        - result_case
+      else:
+        properties:
+          result_case: false
+          premises:
+            items:
+              not:
+                type: object
+                anyOf:
+                - required:
+                  - case
+                - required:
+                  - role
+                  properties:
+                    role:
+                      const: witness
+      x-collapsed: true
+    x-kind: records
+$defs:
+  label:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/unit-id
+    title: label
+    x-kind: label
+  endpoint:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/target
+    x-target-contract:
+    - logismos:claims@1
+    title: claim
+    required:
+    - id
+    - unit
+  premise:
+    title: premise reference
+    type: object
+    additionalProperties: false
+    required:
+    - premise
+    properties:
+      premise:
+        x-graph-role: edge-source
+        $ref: '#/$defs/endpoint'
+        title: premise
+        description: Select the claim or recorded unit used here.
+      role:
+        $ref: '#/$defs/premise-role'
+      origin:
+        title: origin
+        description: Who supplies this premise for this inference?
+        oneOf:
+        - const: stated
+          title: stated
+          description: The source states the premise. Cite the passage when known.
+        - const: supplied
+          title: supplied
+          description: The reconstruction supplies an unstated premise. Ask whether
+            the source intended it.
+      case:
+        $ref: '#/$defs/objects'
+        title: objects used here
+        description: Select the objects this premise concerns. Reuse a label only
+          when the premises refer to the same object.
+        x-rules:
+        - check: choices-from
+          reference: premise
+          candidates: objects[*].id
+          within: reasonings[*].result_case
+          sources:
+          - key: claims[*].id
+            values: scope[*].objects[*]
+          - key: claims[*].id
+            values: scope[*].variables[*]
+            match: variable
+          - key: claims[*].id
+            values: parameters[*]
+            match: variable
+          - key: conditions[*].claim
+            values: parameters[*]
+            match: variable
+            from: candidates
+          linked:
+          - path: claim_set
+            contract: logismos:claims@1
+          - path: cases
+            contract: logismos:case-definitions@1
+  premise-role:
+    title: role
+    description: How does this reasoning use the premise?
+    x-unit-choices:
+      reference: premise
+      sources:
+      - contract: logismos:claims@1
+        collection: claims
+        field: kind
+      by_kind:
+        proposition:
+        - definition
+        - assumption
+        construction:
+        - witness
+    oneOf:
+    - const: definition
+      title: definition
+      description: The proposition stipulates a meaning. Check whether it captures
+        the intended concept.
+    - const: assumption
+      title: assumption
+      description: The reasoning takes this proposition as a starting point. Check
+        its justification and scope.
+    - const: witness
+      title: witness
+      description: This construction supplies objects for the conclusion. Select the
+        objects it supplies under objects used here.
+  objects:
+    type: array
+    x-kind: choices
+    uniqueItems: true
+    minItems: 1
+    items:
+      type: string
+      x-kind: choice
+      pattern: ^[A-Za-z0-9][A-Za-z0-9_-]*$

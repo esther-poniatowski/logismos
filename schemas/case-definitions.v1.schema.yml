@@ -1,0 +1,112 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: https://github.com/esther-poniatowski/logismos/schemas/case-definitions.v1.schema.yml
+title: Case definitions
+type: object
+x-identifier: id
+additionalProperties: false
+required:
+- _schema
+- id
+- variables
+- objects
+- conditions
+properties:
+  _schema:
+    const: logismos:case-definitions@1
+  id:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/record-id
+    title: label
+    description: Enter the label used to cite this argument.
+  variables:
+    type: array
+    title: case variables
+    x-kind: records
+    description: Declare each variable once. Reuse its label when two claims concern
+      the same kind of object.
+    items:
+      type: object
+      x-identifier: id
+      additionalProperties: false
+      required:
+      - id
+      - meaning
+      properties:
+        id:
+          $ref: '#/$defs/label'
+        meaning:
+          type: string
+          title: meaning
+          x-kind: markdown-line
+          description: Name the object that varies.
+  objects:
+    title: objects
+    type: array
+    x-kind: records
+    description: Name a particular object or a shared parameter once. Select its label
+      wherever it occurs.
+    items:
+      type: object
+      x-identifier: id
+      additionalProperties: false
+      required:
+      - id
+      - variable
+      properties:
+        id:
+          $ref: '#/$defs/label'
+        variable:
+          title: variable
+          type: string
+          x-kind: choice
+          x-units:
+          - variables
+        source:
+          $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/target
+          x-target-contract:
+          - logismos:claims@1
+          title: construction
+          required:
+          - id
+          - unit
+  conditions:
+    title: conditions
+    type: array
+    x-kind: records
+    description: Register a claim as a condition and identify its parameters.
+    items:
+      type: object
+      x-identifier: id
+      additionalProperties: false
+      required:
+      - id
+      - claim
+      - parameters
+      properties:
+        id:
+          $ref: '#/$defs/label'
+        claim:
+          $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/target
+          x-target-contract:
+          - logismos:claims@1
+          title: claim
+          required:
+          - id
+          - unit
+        parameters:
+          title: parameters
+          $ref: '#/$defs/variables'
+$defs:
+  label:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/unit-id
+    title: label
+    x-kind: label
+  variables:
+    type: array
+    uniqueItems: true
+    minItems: 1
+    x-kind: choices
+    items:
+      type: string
+      x-kind: choice
+      x-units:
+      - variables

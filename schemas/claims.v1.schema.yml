@@ -1,0 +1,270 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: https://github.com/esther-poniatowski/logismos/schemas/claims.v1.schema.yml
+title: Claims
+type: object
+x-identifier: id
+additionalProperties: false
+required:
+- _schema
+- id
+- cases
+- claims
+properties:
+  _schema:
+    const: logismos:claims@1
+  id:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/record-id
+    title: label
+    description: Enter the label used to cite this argument.
+  cases:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/target
+    x-target-contract:
+    - logismos:case-definitions@1
+    title: case definitions
+    required:
+    - id
+    properties:
+      unit: false
+  claims:
+    type: array
+    title: claims
+    x-kind: records
+    default: []
+    items:
+      type: object
+      x-identifier: id
+      additionalProperties: false
+      required:
+      - id
+      - kind
+      - statement
+      properties:
+        id:
+          $ref: '#/$defs/label'
+        kind:
+          title: kind
+          enum:
+          - proposition
+          - observation
+          - measurement
+          - construction
+        statement:
+          type: string
+          title: statement
+          x-kind: markdown
+          pattern: \S
+          description: State the claim once, where it can be cited.
+        parameters:
+          $ref: '#/$defs/variables'
+          title: parameters
+          description: Select the variables this statement uses when its quantifiers
+            are implicit.
+        scope:
+          type: array
+          title: scope
+          x-kind: records
+          minItems: 1
+          description: Add groups in order. A later choice may depend on earlier choices.
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - quantifier
+            properties:
+              quantifier:
+                title: cases
+                oneOf:
+                - const: each
+                  title: for each
+                  description: The claim holds for every admissible choice.
+                - const: some
+                  title: there exists
+                  description: One joint choice suffices.
+                - const: fixed
+                  title: fixed example
+                  description: Select the specific objects in this example.
+              variables:
+                $ref: '#/$defs/variables'
+                title: variables
+                description: Select the variables chosen together.
+              extent:
+                title: restriction
+                oneOf:
+                - const: undecided
+                  title: undecided
+                  description: The extent of this claim remains open.
+                - const: unrestricted
+                  title: unrestricted
+                  description: Allow every choice in the declared domains.
+                - const: restricted
+                  title: restricted
+                  description: Select the condition that limits the choices.
+              condition:
+                $ref: '#/$defs/label'
+                title: condition
+                description: Name the restriction in the linked case definitions.
+              objects:
+                $ref: '#/$defs/objects'
+                title: fixed objects
+            if:
+              properties:
+                quantifier:
+                  const: fixed
+            then:
+              required:
+              - objects
+              properties:
+                variables: false
+                extent: false
+                condition: false
+            else:
+              required:
+              - variables
+              - extent
+              properties:
+                objects: false
+              if:
+                properties:
+                  extent:
+                    const: restricted
+              then:
+                required:
+                - condition
+              else:
+                properties:
+                  condition: false
+            x-rules:
+            - check: required-when
+              field: objects
+              when:
+                field: quantifier
+                equals: fixed
+            - check: forbidden-when
+              field: variables
+              when:
+                field: quantifier
+                equals: fixed
+            - check: forbidden-when
+              field: extent
+              when:
+                field: quantifier
+                equals: fixed
+            - check: required-when
+              field: variables
+              when:
+                field: quantifier
+                equals: each
+            - check: required-when
+              field: variables
+              when:
+                field: quantifier
+                equals: some
+            - check: required-when
+              field: extent
+              when:
+                field: quantifier
+                equals: each
+            - check: required-when
+              field: extent
+              when:
+                field: quantifier
+                equals: some
+            - check: forbidden-when
+              field: objects
+              when:
+                field: quantifier
+                equals: each
+            - check: forbidden-when
+              field: objects
+              when:
+                field: quantifier
+                equals: some
+            - check: required-when
+              field: condition
+              when:
+                field: extent
+                equals: restricted
+            - check: forbidden-when
+              field: condition
+              when:
+                field: extent
+                equals: undecided
+            - check: forbidden-when
+              field: condition
+              when:
+                field: extent
+                equals: unrestricted
+            - check: forbidden-when
+              field: condition
+              when:
+                field: quantifier
+                equals: fixed
+        source:
+          type: string
+          title: source
+          x-kind: markdown-line
+          pattern: \S
+          description: Give the source and location when known.
+        quantity:
+          type: string
+          title: quantity
+          pattern: \S
+        value:
+          type: number
+          title: value
+        unit:
+          type: string
+          title: unit
+          pattern: \S
+      if:
+        properties:
+          kind:
+            const: measurement
+      then:
+        required:
+        - quantity
+        - value
+        - unit
+      else:
+        properties:
+          quantity: false
+          value: false
+          unit: false
+      x-collapsed: true
+$defs:
+  label:
+    $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/unit-id
+    title: label
+    x-kind: label
+  variables:
+    type: array
+    x-kind: list
+    minItems: 1
+    uniqueItems: true
+    items:
+      $ref: '#/$defs/label'
+    description: Use labels from case variables in the linked case definitions.
+  objects:
+    type: array
+    x-kind: list
+    minItems: 1
+    uniqueItems: true
+    items:
+      $ref: '#/$defs/label'
+    description: Use labels from objects in the linked case definitions.
+x-rules:
+- check: required-when
+  field: claims[*].quantity
+  when:
+    field: claims[*].kind
+    equals: measurement
+- check: required-when
+  field: claims[*].value
+  when:
+    field: claims[*].kind
+    equals: measurement
+- check: required-when
+  field: claims[*].unit
+  when:
+    field: claims[*].kind
+    equals: measurement

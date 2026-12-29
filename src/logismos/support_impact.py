@@ -82,6 +82,7 @@ class ArgumentRecord(TypedDict):
     _schema: NotRequired[str]
     id: str
     claims: list[ClaimRecord]
+    claim_set: NotRequired[dict[str, str]]
     reasonings: NotRequired[list[Reasoning]]
 
 

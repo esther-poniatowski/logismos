@@ -16,6 +16,7 @@ from .derivation_impact import DerivationRecord, derivation_routes
 from .premises import GRAPH_SCHEMAS, RoleChoices, RolePolicy, premise_reference, role_choices
 from .proof_references import check_local_references
 from .reconstruction import DERIVATION, DETAIL, GRAPH, reconstruct_derivation
+from .split import GRAPH as SPLIT, CLAIMS, CASES, Record, assemble
 from .support_impact import (
     ArgumentRecord, ArgumentUnitKind, ClaimImpact, EvidenceRecord, _collect,
     condition_references, report_support_impact, support_references, validated_dependencies,
@@ -25,7 +26,7 @@ from .support_impact import (
 _ARGUMENT = "logismos:argument@1"
 _EVIDENCE = "logismos:evidence@1"
 _ARGUMENTS = (_ARGUMENT, *GRAPH_SCHEMAS)
-_CONTRACTS = (*_ARGUMENTS, DERIVATION, DETAIL, _EVIDENCE)
+_CONTRACTS = (*_ARGUMENTS, DERIVATION, DETAIL, _EVIDENCE, CLAIMS, CASES)
 _OBSERVATION_SCHEMA = "https://github.com/esther-poniatowski/logismos/schemas/observation.v1.schema.yml"
 
 
@@ -48,9 +49,18 @@ class ArgumentWorkspace:
         """Trace a failed target and return effects on the selected argument."""
         repository = self.argument.repository
         assert repository is not None
+        target = failed.normalized(repository)
+        for record in self.arguments[repository]:
+            if record["id"] != self.argument.id or "claim_set" not in record:
+                continue
+            collection = Target.parse(record["claim_set"]).normalized(repository)
+            if Target(target.repository, target.id) == collection:
+                if not any(claim.get("id") == target.unit for claim in record["claims"]):
+                    raise ValueError(f"Unknown claim: {target}")
+                target = Target(repository, self.argument.id, target.unit)
         impacts = report_support_impact(
             self.arguments,
-            failed.normalized(repository),
+            target,
             derivations=self.derivations,
             evidence=self.evidence,
             roles=self.roles,
@@ -133,11 +143,16 @@ def open_argument_unit_resolver(
     @cache
     def units(address: Target) -> dict[Target, ArgumentUnitKind]:
         loaded = read(address)
-        if loaded is None or loaded[0] not in _ARGUMENTS:
+        if loaded is None or loaded[0] not in (*_ARGUMENTS, CLAIMS):
             return {}
         record = loaded[1]
         _validate_record(address, record, validator(loaded[0]))
         assert address.repository is not None
+        if loaded[0] == CLAIMS:
+            return {Target(address.repository, address.id, row["id"]): ArgumentUnitKind.CLAIM
+                    for row in record["claims"]}
+        if loaded[0] == SPLIT:
+            record = _assemble(record, address.repository, read, validator)
         roles = role_choices(validator(loaded[0]).schema) if loaded[0] in GRAPH_SCHEMAS else None
         _, kinds = _collect({address.repository: [cast(ArgumentRecord, record)]}, roles=roles)
         return kinds
@@ -176,6 +191,20 @@ def _record_reader(
     return read
 
 
+def _assemble(
+    record: Record, repository: str,
+    read: Callable[[Target], tuple[str, Record] | None],
+    validator: Callable[[str], Draft202012Validator],
+) -> Record:
+    def linked(target: Target, contract: str) -> Record:
+        found = read(target)
+        if found is None or found[0] != contract:
+            raise ValueError(f"{target}: expected {contract}.")
+        _validate_record(target, found[1], validator(contract))
+        return found[1]
+    return assemble(record, repository, linked)
+
+
 def _linked_records(
     argument: Target,
     read: Callable[[Target], tuple[str, Mapping[str, Any]] | None],
@@ -200,6 +229,8 @@ def _linked_records(
         contract, record = loaded
         assert address.repository is not None
         _validate_record(address, record, validator(contract))
+        if contract == SPLIT:
+            record = _assemble(record, address.repository, read, validator)
         if contract == DETAIL:
             pending.append(Target(address.repository, record["argument"]["id"]))
             record = _reconstruct(address, record, read, validator)

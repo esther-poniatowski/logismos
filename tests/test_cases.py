@@ -6,6 +6,8 @@ import pytest
 import yaml
 from anagraphe_read import Target
 from logismos import report_support_impact
+from logismos.split import CASES, CLAIMS, GRAPH, split_issues
+from logismos.workspace import open_argument_unit_resolver
 from logismos.workspace import load_argument_workspace
 
 
@@ -89,6 +91,69 @@ def _workspace(root: Path, graph: dict):
     (root / "anagraphe.yml").write_text(yaml.safe_dump(config))
     (root / "argument.yml").write_text(yaml.safe_dump(graph, sort_keys=False))
     return load_argument_workspace(root, Target(id=graph["id"]))
+
+
+@pytest.fixture
+def split_records(record_workspace: Path, graph: dict) -> dict:
+    """Keep the original graph as the independent baseline for the linked records."""
+    collection = {"_schema": CLAIMS, "id": "example.claims", "cases": {"id": "example.cases"},
+                  "claims": graph["claims"]}
+    def target(unit: str) -> dict:
+        return {"id": collection["id"], "unit": unit}
+
+    objects = [{**row, "source": target(row["source"])} if "source" in row else row
+               for row in graph["objects"]]
+    definitions = {"_schema": CASES, "id": "example.cases", "variables": graph["variables"],
+                   "objects": objects, "conditions": [
+                       {**row, "claim": target(row["claim"])} for row in graph["conditions"]
+                   ]}
+    for name, record in (("claims", collection), ("cases", definitions)):
+        (record_workspace / f"{name}.yml").write_text(yaml.safe_dump(record))
+    edges = []
+    for edge in graph["reasonings"]:
+        premises = []
+        for item in edge["premises"]:
+            entry = {"premise": item} if isinstance(item, str) else item
+            premises.append({**entry, "premise": target(entry["premise"])})
+        edges.append({**edge, "premises": premises, "conclusion": target(edge["conclusion"])})
+    return {"_schema": GRAPH, "id": graph["id"], "claim_set": {"id": collection["id"]},
+            "reasonings": edges}
+
+
+def test_split_preserves_dependencies(record_workspace: Path, graph: dict, split_records: dict) -> None:
+    workspace = _workspace(record_workspace, split_records)
+    assert workspace.validate_references() == ()
+    resolve = open_argument_unit_resolver(record_workspace)
+    for group in ("claims", "reasonings"):
+        for row in graph[group]:
+            unit = row["id"]
+            original = Target("audit", graph["id"], unit)
+            expected = report_support_impact({"audit": [graph]}, original)
+            assert workspace.support_impact(original) == expected
+            if group == "claims":
+                linked = Target(id="example.claims", unit=unit)
+                assert resolve(linked) == resolve(original)
+                assert workspace.support_impact(linked) == expected
+    assert not split_issues(split_records, file=str(record_workspace / "argument.yml"))
+    assert workspace.arguments["audit"][0]["claims"][5]["scope"][0]["extent"] == "undecided"
+
+
+def test_split_checks_draft_across_files(record_workspace: Path, split_records: dict) -> None:
+    _workspace(record_workspace, split_records)
+    edge = split_records["reasonings"][1]
+    edge["premises"][1]["case"][0] = "original"
+    issues = split_issues(split_records, file=str(record_workspace / "argument.yml"))
+    assert any(issue["path"] == "reasonings[1].premises[1].case" and "requires revised" in issue["message"]
+               for issue in issues)
+    edge["premises"][1]["premise"]["id"] = "other.claims"
+    with pytest.raises(ValueError, match="outside the selected claims"):
+        _workspace(record_workspace, split_records)
+
+
+def test_split_requires_case_definitions(record_workspace: Path, split_records: dict) -> None:
+    (record_workspace / "cases.yml").unlink()
+    with pytest.raises(ValueError, match=CASES):
+        _workspace(record_workspace, split_records)
 
 
 def test_structured_graph_in_workspace(record_workspace: Path, graph: dict) -> None:

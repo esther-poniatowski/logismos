@@ -3,6 +3,9 @@ paths:
   owned_schemas: schemas
   registry: specs/schema-registry.yml
 exports:
+  - logismos:argument-graph@3
+  - logismos:claims@1
+  - logismos:case-definitions@1
   - logismos:argument-graph@1
   - logismos:argument-graph@2
   - logismos:argument@1
