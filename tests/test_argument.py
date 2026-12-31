@@ -259,6 +259,11 @@ def test_graph_joint_premises_and_independent_support(
         "C · C", "  blocked: joint (applies when R)", "  still available: independent",
         "  unresolved: none recorded",
     ]
+    main([*command, "--all-supports"])
+    output = capsys.readouterr().out
+    assert "C · C\n  blocked: joint (applies when R)\n  still available: independent" in output
+    assert "D · D\n  blocked: none recorded\n  still available: next" in output
+    assert "A · A" not in output and "B · B" not in output
     kind = open_argument_unit_resolver(argument_workspace)
     assert kind(Target(id=graph["id"], unit="joint")) is ArgumentUnitKind.REASONING
     graph["reasonings"][1]["relation"] = "tests"

@@ -124,7 +124,7 @@ class SupportLocation:
 
 @dataclass(frozen=True)
 class ClaimImpact:
-    """Support lost, still available, or unresolved for one affected claim."""
+    """Support lost, still available, or unresolved for one claim."""
 
     record: Target
     claim: Target | None
@@ -133,6 +133,7 @@ class ClaimImpact:
     lost: tuple[SupportLocation, ...]
     available: tuple[SupportLocation, ...]
     unresolved: tuple[SupportLocation, ...]
+    affected: bool = True
 
 
 @dataclass(frozen=True)
@@ -185,6 +186,7 @@ def report_support_impact(
     derivations: Mapping[str, Sequence[DerivationRecord]] | None = None,
     evidence: Mapping[str, Sequence[EvidenceRecord]] | None = None,
     roles: RolePolicy | None = None,
+    include_unchanged: bool = False,
 ) -> tuple[ClaimImpact, ...]:
     """Report which recorded routes a rejected claim, reasoning, support, assumption, or step affects.
 
@@ -202,11 +204,14 @@ def report_support_impact(
 
     roles
         Permitted roles by unit kind, or a reader selecting them by graph contract.
+    include_unchanged
+        Include claims with recorded supports even when no support was lost or
+        became unresolved. These rows have affected=False.
 
     Returns
     -------
     tuple of ClaimImpact
-        Affected claims in input order. Each support takes all its premises
+        Selected claims in input order. Each support takes all its premises
         jointly. Tests and refutations are tracked separately from positive support.
         A bare evidence citation makes a recorded route available.
         A graph claim used only as a premise is a recorded input. Missing
@@ -235,12 +240,14 @@ def report_support_impact(
             support_states[state].append(support.location)
             if state is _State.UNRESOLVED and _support_state(support, baseline) is _State.AVAILABLE:
                 newly_unresolved = True
-        if support_states[_State.BLOCKED] or newly_unresolved:
+        affected = bool(support_states[_State.BLOCKED]) or newly_unresolved
+        if affected or (include_unchanged and claim.supports):
             impacts.append(ClaimImpact(
                 claim.record, claim.target, claim.index, claim.statement,
                 tuple(support_states[_State.BLOCKED]),
                 tuple(support_states[_State.AVAILABLE]),
                 tuple(support_states[_State.UNRESOLVED]),
+                affected=affected,
             ))
     return tuple(impacts)
 

@@ -45,8 +45,10 @@ class ArgumentWorkspace:
         _, _, external = validated_dependencies(self.arguments, self.derivations, self.evidence, self.roles)
         return external
 
-    def support_impact(self, failed: Target) -> tuple[ClaimImpact, ...]:
-        """Trace a failed target and return effects on the selected argument."""
+    def support_impact(
+        self, failed: Target, *, include_unchanged: bool = False,
+    ) -> tuple[ClaimImpact, ...]:
+        """Trace a failure in the selected argument, optionally including unchanged supports."""
         repository = self.argument.repository
         assert repository is not None
         target = failed.normalized(repository)
@@ -64,6 +66,7 @@ class ArgumentWorkspace:
             derivations=self.derivations,
             evidence=self.evidence,
             roles=self.roles,
+            include_unchanged=include_unchanged,
         )
         return tuple(impact for impact in impacts if impact.record == self.argument)
 

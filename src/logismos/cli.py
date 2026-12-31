@@ -20,6 +20,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     impact.add_argument("argument", metavar="ARGUMENT", help="ID of the argument record")
     impact.add_argument("failed", metavar="RECORD#UNIT", help="Record and unit IDs of the failed item")
     impact.add_argument("--failed-repository", help="Repository ID when the failed item is external")
+    impact.add_argument(
+        "--all-supports", action="store_true",
+        help="Also list supports of claims unaffected by the failure",
+    )
     impact.add_argument("--root", type=Path, default=Path.cwd(), help="Workspace root")
     impact.add_argument("--config", type=Path, help="Anagraphe configuration, relative to the root")
     args = parser.parse_args(argv)
@@ -34,7 +38,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         failed = Target.parse(failed_address)
         config = args.root / args.config if args.config is not None else None
         workspace = load_argument_workspace(args.root, argument, config=config)
-        affected = workspace.support_impact(failed)
+        affected = workspace.support_impact(failed, include_unchanged=args.all_supports)
     except (ConfigurationError, OSError, ValueError) as error:
         impact.error(str(error))
 

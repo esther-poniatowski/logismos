@@ -275,6 +275,13 @@ def test_downstream_support_becomes_unresolved_when_a_route_is_lost() -> None:
     assert downstream.claim == Target("study", "argument.example", "b")
     assert downstream.lost == downstream.available == ()
     assert downstream.unresolved[0].target == Target("study", "argument.example", "support-b")
+    all_rows = report_support_impact(arguments, failed, include_unchanged=True)
+    assert all_rows[:2] == (first, downstream)
+    unchanged = all_rows[2]
+    assert unchanged.claim.unit == "unrelated"
+    assert not unchanged.available and not unchanged.lost
+    assert unchanged.unresolved[0].index == 0
+    assert [row.affected for row in all_rows] == [True, True, False]
 
 
 def test_failed_warrant_dependency_blocks_the_consequence() -> None:
