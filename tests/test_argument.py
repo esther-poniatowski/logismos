@@ -40,6 +40,16 @@ def test_argument_graph_declares_navigation_for_both_premise_forms() -> None:
     assert annotated["properties"]["premise"]["x-graph-role"] == "edge-source"
 
 
+def test_split_graph_declares_inline_premise_selector() -> None:
+    """A standalone target needs an explicit control to select a record and unit together."""
+    schema = yaml.safe_load((ROOT / "schemas/argument-graph.v4.schema.yml").read_text())
+    premise = schema["$defs"]["premise"]["properties"]["premise"]
+    assert premise["x-kind"] == "target-reference"
+    assert premise["x-target-contract"] == [
+        "logismos:claims@1", "logismos:derivation@1", "logismos:derivation-detail@1",
+    ]
+
+
 def test_argument_shape() -> None:
     """Check reference shape and preserve evidence-only authoring."""
     schema = yaml.safe_load((ROOT / "schemas/argument.v1.schema.yml").read_text())

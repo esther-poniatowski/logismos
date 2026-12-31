@@ -194,6 +194,7 @@ $defs:
     properties:
       premise:
         x-graph-role: edge-source
+        x-kind: target-reference
         $ref: https://github.com/esther-poniatowski/anagraphe/schemas/addressing.v1.schema.yml#/$defs/target
         x-target-contract:
         - logismos:claims@1
