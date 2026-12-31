@@ -24,6 +24,7 @@ def record_workspace(tmp_path: Path) -> Path:
         "logismos:argument@1": "schemas/argument.v1.schema.yml",
         "logismos:argument-graph@1": "schemas/argument-graph.v1.schema.yml",
         "logismos:argument-graph@2": "schemas/argument-graph.v2.schema.yml",
+        "logismos:argument-graph@4": "schemas/argument-graph.v4.schema.yml",
         "logismos:argument-graph@3": "schemas/argument-graph.v3.schema.yml",
         "logismos:claims@1": "schemas/claims.v1.schema.yml",
         "logismos:case-definitions@1": "schemas/case-definitions.v1.schema.yml",

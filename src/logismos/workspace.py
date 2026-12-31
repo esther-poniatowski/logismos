@@ -16,7 +16,7 @@ from .derivation_impact import DerivationRecord, derivation_routes
 from .premises import GRAPH_SCHEMAS, RoleChoices, RolePolicy, premise_reference, role_choices
 from .proof_references import check_local_references
 from .reconstruction import DERIVATION, DETAIL, GRAPH, reconstruct_derivation
-from .split import GRAPH as SPLIT, CLAIMS, CASES, Record, assemble
+from .split import CLAIMS, CASES, SPLIT_GRAPHS, Record, assemble
 from .support_impact import (
     ArgumentRecord, ArgumentUnitKind, ClaimImpact, EvidenceRecord, _collect,
     condition_references, report_support_impact, support_references, validated_dependencies,
@@ -154,7 +154,7 @@ def open_argument_unit_resolver(
         if loaded[0] == CLAIMS:
             return {Target(address.repository, address.id, row["id"]): ArgumentUnitKind.CLAIM
                     for row in record["claims"]}
-        if loaded[0] == SPLIT:
+        if loaded[0] in SPLIT_GRAPHS:
             record = _assemble(record, address.repository, read, validator)
         roles = role_choices(validator(loaded[0]).schema) if loaded[0] in GRAPH_SCHEMAS else None
         _, kinds = _collect({address.repository: [cast(ArgumentRecord, record)]}, roles=roles)
@@ -199,11 +199,13 @@ def _assemble(
     read: Callable[[Target], tuple[str, Record] | None],
     validator: Callable[[str], Draft202012Validator],
 ) -> Record:
-    def linked(target: Target, contract: str) -> Record:
+    def linked(target: Target, contracts: str | tuple[str, ...]) -> Record:
+        """Check the selected record against its own admitted contract."""
+        allowed = (contracts,) if isinstance(contracts, str) else contracts
         found = read(target)
-        if found is None or found[0] != contract:
-            raise ValueError(f"{target}: expected {contract}.")
-        _validate_record(target, found[1], validator(contract))
+        if found is None or found[0] not in allowed:
+            raise ValueError(f"{target}: expected {' or '.join(allowed)}.")
+        _validate_record(target, found[1], validator(found[0]))
         return found[1]
     return assemble(record, repository, linked)
 
@@ -232,7 +234,7 @@ def _linked_records(
         contract, record = loaded
         assert address.repository is not None
         _validate_record(address, record, validator(contract))
-        if contract == SPLIT:
+        if contract in SPLIT_GRAPHS:
             record = _assemble(record, address.repository, read, validator)
         if contract == DETAIL:
             pending.append(Target(address.repository, record["argument"]["id"]))

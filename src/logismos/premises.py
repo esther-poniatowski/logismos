@@ -27,6 +27,7 @@ Premise = Dependency | PremiseUse
 RoleChoices = Mapping[str, frozenset[str]]
 RolePolicy = RoleChoices | Callable[[str], RoleChoices]
 GRAPH_SCHEMAS = {
+    "logismos:argument-graph@4": "argument-graph.v4.schema.yml",
     "logismos:argument-graph@3": "argument-graph.v3.schema.yml",
     "logismos:argument-graph@1": "argument-graph.v1.schema.yml",
     "logismos:argument-graph@2": "argument-graph.v2.schema.yml",

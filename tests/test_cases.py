@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 import yaml
 from anagraphe_read import Target
-from logismos import report_support_impact
+from logismos import ArgumentUnitKind, report_support_impact
+from logismos.cli import main
 from logismos.split import CASES, CLAIMS, GRAPH, split_issues
 from logismos.workspace import open_argument_unit_resolver
 from logismos.workspace import load_argument_workspace
@@ -154,6 +155,118 @@ def test_split_requires_case_definitions(record_workspace: Path, split_records: 
     (record_workspace / "cases.yml").unlink()
     with pytest.raises(ValueError, match=CASES):
         _workspace(record_workspace, split_records)
+
+
+@pytest.fixture(params=["logismos:derivation@1", "logismos:derivation-detail@1"])
+def result_graph(request: pytest.FixtureRequest, record_workspace: Path) -> dict:
+    """Give the same count a proof and an independent tally under both proof formats."""
+    proof_id = "derivation.count"
+    proof = {
+        "_schema": request.param, "id": proof_id, "type": "derivation",
+        "posits": [{"id": "inventory", "statement": "Two red and three blue tokens."}],
+        "objects": [
+            {"id": "groups", "reading": "The colors partition the tray."},
+            {"id": "sum", "reading": "The total is 2 + 3 = 5."},
+        ],
+        "moves": [
+            {"id": "partition", "kind": "deduction", "warrant": {"source": "color", "error": "exact"}},
+            {"id": "add", "kind": "deduction", "warrant": {"source": "addition", "error": "exact"}},
+        ],
+        "consequences": [{"id": "total"}],
+    }
+    if request.param == "logismos:derivation@1":
+        proof["moves"][0].update(inputs=["inventory"], outputs=["groups"])
+        proof["moves"][1].update(inputs=["groups"], outputs=["sum"])
+        proof["consequences"][0]["from"] = "sum"
+    else:
+        proof["argument"] = {"id": "argument.count"}
+        links = {
+            "_schema": "logismos:argument-graph@1", "id": "argument.count", "claims": [],
+            "reasonings": [
+                {"id": step, "relation": "supports",
+                 "premises": [{"premise": {"id": proof_id, "unit": source}}],
+                 "conclusion": {"id": proof_id, "unit": output}}
+                for step, source, output in (
+                    ("partition", "inventory", "groups"), ("add", "groups", "sum"),
+                    ("total", "sum", "total"),
+                )
+            ],
+        }
+        (record_workspace / "proof-graph.yml").write_text(yaml.safe_dump(links))
+    (record_workspace / "proof.yml").write_text(yaml.safe_dump(proof))
+    cases = {"_schema": CASES, "id": "cases.tray", "variables": [], "objects": [], "conditions": []}
+    claims = {
+        "_schema": CLAIMS, "id": "claims.tray", "cases": {"id": cases["id"]},
+        "claims": [
+            {"id": "five", "kind": "proposition", "statement": "The tray contains five tokens."},
+            {"id": "tally", "kind": "observation", "statement": "A separate count gave five."},
+        ],
+    }
+    for name, record in (("claims", claims), ("cases", cases)):
+        (record_workspace / f"{name}.yml").write_text(yaml.safe_dump(record))
+    return {
+        "_schema": "logismos:argument-graph@4", "id": "argument.tray", "claim_set": {"id": claims["id"]},
+        "reasonings": [
+            {"id": "from-proof", "relation": "supports", "use": "combine",
+             "premises": [{"premise": {"id": proof_id, "unit": "total"}}],
+             "conclusion": {"id": claims["id"], "unit": "five"}},
+            {"id": "from-count", "relation": "supports",
+             "premises": [{"premise": {"id": claims["id"], "unit": "tally"}}],
+             "conclusion": {"id": claims["id"], "unit": "five"}},
+        ],
+    }
+
+
+def test_split_result_preserves_independent_support(
+    record_workspace: Path, result_graph: dict, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Reject an upstream step, then the independent count, through the same reader."""
+    workspace = _workspace(record_workspace, result_graph)
+    assert workspace.validate_references() == ()
+    assert not split_issues(result_graph, file=str(record_workspace / "argument.yml"))
+    resolve = open_argument_unit_resolver(record_workspace)
+    assert resolve(Target(id="argument.tray", unit="from-proof")) is ArgumentUnitKind.REASONING
+    for target, lost, available in (
+        (Target(id="derivation.count", unit="partition"), "from-proof", "from-count"),
+        (Target(id="claims.tray", unit="tally"), "from-count", "from-proof"),
+    ):
+        (impact,) = workspace.support_impact(target)
+        assert impact.claim == Target("audit", "argument.tray", "five")
+        assert [route.target.unit for route in impact.lost] == [lost]
+        assert [route.target.unit for route in impact.available] == [available]
+        assert not impact.unresolved
+    main(["support-impact", "argument.tray", "derivation.count#partition", "--root", str(record_workspace)])
+    assert capsys.readouterr().out == (
+        "five · The tray contains five tokens.\n"
+        "  blocked: from-proof\n"
+        "  still available: from-count\n"
+        "  unresolved: none recorded\n"
+    )
+
+
+@pytest.mark.parametrize("unit", ["partition", "groups", "inventory", "absent"])
+def test_split_result_must_name_a_consequence(record_workspace: Path, result_graph: dict, unit: str) -> None:
+    """A step, intermediate object, assumption or missing unit cannot stand for a result."""
+    result_graph["reasonings"][0]["premises"][0]["premise"]["unit"] = unit
+    with pytest.raises(ValueError, match="consequence"):
+        _workspace(record_workspace, result_graph)
+    issues = split_issues(result_graph, file=str(record_workspace / "argument.yml"))
+    assert any("consequence" in issue["message"] for issue in issues)
+
+
+def test_split_result_cannot_be_a_conclusion(record_workspace: Path, result_graph: dict) -> None:
+    """Only the selected claims can be conclusions, even when the proof exists."""
+    edge = result_graph["reasonings"][0]
+    edge["conclusion"] = edge["premises"][0]["premise"]
+    with pytest.raises(ValueError, match="outside the selected claims"):
+        _workspace(record_workspace, result_graph)
+
+
+def test_older_split_contract_keeps_claim_only_premises(record_workspace: Path, result_graph: dict) -> None:
+    """A result citation requires the contract that admits it."""
+    result_graph["_schema"] = GRAPH
+    with pytest.raises(ValueError, match="outside the selected claims"):
+        _workspace(record_workspace, result_graph)
 
 
 def test_structured_graph_in_workspace(record_workspace: Path, graph: dict) -> None:

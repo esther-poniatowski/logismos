@@ -7,12 +7,15 @@ from typing import Any
 from anagraphe_read import ConfigurationError, Target, open_repository
 
 from .cases import CaseIssue, case_issues
+from .reconstruction import DERIVATION, DETAIL
 
 GRAPH = "logismos:argument-graph@3"
+RESULT_GRAPH = "logismos:argument-graph@4"
+SPLIT_GRAPHS = (GRAPH, RESULT_GRAPH)
 CLAIMS = "logismos:claims@1"
 CASES = "logismos:case-definitions@1"
 Record = Mapping[str, Any]
-Reader = Callable[[Target, str], Record]
+Reader = Callable[[Target, str | tuple[str, ...]], Record]
 
 
 def assemble(graph: Record, repository: str, read: Reader) -> dict[str, Any]:
@@ -47,6 +50,19 @@ def assemble(graph: Record, repository: str, read: Reader) -> dict[str, Any]:
             raise ValueError(f"{path}: {target} is outside the selected claims or missing.")
         return target.unit
 
+    def premise(entry: Record, path: str) -> str | Record:
+        """Keep a result address intact so the proof reader can follow its producers."""
+        reference = entry["premise"]
+        target = Target.parse(reference).normalized(repository)
+        if graph["_schema"] != RESULT_GRAPH or (target.repository, target.id) == (repository, claims["id"]):
+            return claim(reference, path)
+        proof = read(Target(target.repository, target.id), (DERIVATION, DETAIL))
+        if not any(row["id"] == target.unit for row in proof.get("consequences", [])):
+            raise ValueError(f"{path}: {target} must name a derivation consequence.")
+        if "role" in entry or "case" in entry:
+            raise ValueError(f"{path}: a derivation result takes no claim role or case binding.")
+        return reference
+
     objects = []
     for row in cases["objects"]:
         check_variables([row["variable"]], row["id"])
@@ -66,10 +82,10 @@ def assemble(graph: Record, repository: str, read: Reader) -> dict[str, Any]:
             check_variables(group.get("variables", []), row["id"])
     edges = []
     for edge in graph["reasonings"]:
-        premises = [{**entry, "premise": claim(entry["premise"], edge["id"])}
+        premises = [{**entry, "premise": premise(entry, edge["id"])}
                     for entry in edge["premises"]]
         edges.append({**edge, "premises": premises, "conclusion": claim(edge["conclusion"], edge["id"])})
-    return {"_schema": GRAPH, "id": graph["id"], "claim_set": graph["claim_set"], "claims": claims["claims"],
+    return {"_schema": graph["_schema"], "id": graph["id"], "claim_set": graph["claim_set"], "claims": claims["claims"],
             "reasonings": edges, "objects": objects, "conditions": conditions,
             "variables": cases["variables"]}
 
@@ -93,7 +109,7 @@ def split_issues(
         if issues:
             return [{**issue, "path": issue["path"] if issue["path"].startswith("reasonings[") else "claim_set"}
                     for issue in issues]
-        _collect({repository.identity.id: [graph]}, roles=role_choices(validate(GRAPH).schema))
+        _collect({repository.identity.id: [graph]}, roles=role_choices(validate(graph["_schema"]).schema))
         return []
     except (ValueError, KeyError, TypeError, OSError, ConfigurationError) as error:
         return [{"path": "", "severity": "error", "message": str(error)}]
