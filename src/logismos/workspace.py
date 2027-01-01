@@ -12,7 +12,7 @@ from anagraphe_read import ADDRESSING_ID, Outcome, Repository, Target, addressin
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
-from .derivation_impact import DerivationRecord, derivation_routes
+from .derivation_impact import DerivationRecord, ProofError, derivation_routes
 from .premises import GRAPH_SCHEMAS, RoleChoices, RolePolicy, premise_reference, role_choices
 from .proof_references import check_local_references
 from .reconstruction import DERIVATION, DETAIL, GRAPH, reconstruct_derivation
@@ -28,14 +28,6 @@ _EVIDENCE = "logismos:evidence@1"
 _ARGUMENTS = (_ARGUMENT, *GRAPH_SCHEMAS)
 _CONTRACTS = (*_ARGUMENTS, DERIVATION, DETAIL, _EVIDENCE, CLAIMS, CASES)
 _OBSERVATION_SCHEMA = "https://github.com/esther-poniatowski/logismos/schemas/observation.v1.schema.yml"
-
-
-class _ProofReadError(ValueError):
-    """Keep the proof address available to a form without parsing diagnostic text."""
-
-    def __init__(self, address: Target, error: ValueError) -> None:
-        super().__init__(str(error))
-        self.address = address
 
 
 @dataclass(frozen=True)
@@ -270,7 +262,7 @@ def _linked_records(
                 else:
                     check_local_references(address, record)
             except ValueError as error:
-                raise _ProofReadError(address, error) from error
+                raise ProofError(address, error) from error
         if contract in GRAPH_SCHEMAS:
             arguments[address.repository].append(cast(ArgumentRecord, record))
             references = [

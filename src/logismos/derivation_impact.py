@@ -9,6 +9,14 @@ from anagraphe_read import Target
 from .proof_references import check_local_references
 
 
+class ProofError(ValueError):
+    """Identify the proof that failed without requiring callers to parse the diagnostic."""
+
+    def __init__(self, address: Target, error: ValueError) -> None:
+        super().__init__(str(error))
+        self.address = address
+
+
 class Identified(TypedDict):
     """A unit addressable by its identifier."""
 
@@ -143,7 +151,10 @@ def _checked_routes(
             if address in records:
                 raise ValueError(f"Duplicate derivation identifier: {address}")
             records.add(address)
-            _add_derivation(address, derivation, routes, steps, consequences, local)
+            try:
+                _add_derivation(address, derivation, routes, steps, consequences, local)
+            except ValueError as error:
+                raise ProofError(address, error) from error
     if local:
         for consumer, alternatives in routes.items():
             for inputs in alternatives:

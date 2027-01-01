@@ -8,6 +8,7 @@ from typing import Any
 from anagraphe_read import ConfigurationError, Target, open_repository
 
 from .cases import CaseIssue, case_issues
+from .derivation_impact import ProofError
 from .reconstruction import DERIVATION, DETAIL
 
 GRAPH = "logismos:argument-graph@3"
@@ -17,6 +18,14 @@ CLAIMS = "logismos:claims@1"
 CASES = "logismos:case-definitions@1"
 Record = Mapping[str, Any]
 Reader = Callable[[Target, str | tuple[str, ...]], Record]
+
+
+class _PremiseErrors(ValueError):
+    """Preserve every failed field for the form and report the same failures to the CLI."""
+
+    def __init__(self, issues: list[CaseIssue]) -> None:
+        self.issues = issues
+        super().__init__("\n".join(f"{issue['path']}: {issue['message']}" for issue in issues))
 
 
 def assemble(graph: Record, repository: str, read: Reader) -> dict[str, Any]:
@@ -82,10 +91,22 @@ def assemble(graph: Record, repository: str, read: Reader) -> dict[str, Any]:
         for group in row.get("scope", []):
             check_variables(group.get("variables", []), row["id"])
     edges = []
-    for edge in graph["reasonings"]:
-        premises = [{**entry, "premise": premise(entry, edge["id"])}
-                    for entry in edge["premises"]]
+    issues: list[CaseIssue] = []
+    for edge_index, edge in enumerate(graph["reasonings"]):
+        premises = []
+        for position, entry in enumerate(edge["premises"]):
+            try:
+                reference = premise(entry, edge["id"])
+            except ValueError as error:
+                if graph["_schema"] != RESULT_GRAPH:
+                    raise
+                path = f"reasonings[{edge_index}].premises[{position}].premise"
+                issues.append({"path": path, "severity": "error", "message": str(error)})
+            else:
+                premises.append({**entry, "premise": reference})
         edges.append({**edge, "premises": premises, "conclusion": claim(edge["conclusion"], edge["id"])})
+    if issues:
+        raise _PremiseErrors(issues)
     return {"_schema": graph["_schema"], "id": graph["id"], "claim_set": graph["claim_set"], "claims": claims["claims"],
             "reasonings": edges, "objects": objects, "conditions": conditions,
             "variables": cases["variables"]}
@@ -95,7 +116,7 @@ def split_issues(
     value: Record, *, file: str, configuration: str = "anagraphe.yml", **context: object
 ) -> list[CaseIssue]:
     """Check the graph being edited against the saved declarations and claims."""
-    from .workspace import _ProofReadError, _argument_workspace, _assemble, _record_reader, _validators
+    from .workspace import _argument_workspace, _assemble, _record_reader, _validators
 
     try:
         root = next((parent for parent in Path(file).resolve().parents if (parent / configuration).is_file()), None)
@@ -113,7 +134,9 @@ def split_issues(
         workspace = _argument_workspace(address, read, validate, draft=graph)
         workspace.validate_references()
         return []
-    except _ProofReadError as error:
+    except _PremiseErrors as error:
+        return error.issues
+    except ProofError as error:
         return _proof_issues(graph, repository.identity.id, error.address, str(error))
     except (ValueError, KeyError, TypeError, OSError, ConfigurationError) as error:
         return [{"path": "", "severity": "error", "message": str(error)}]

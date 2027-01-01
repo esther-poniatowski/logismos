@@ -217,6 +217,156 @@ def result_graph(request: pytest.FixtureRequest, record_workspace: Path) -> dict
     }
 
 
+@pytest.fixture
+def repeated_graph(record_workspace: Path, result_graph: dict) -> dict:
+    """Cite the same result twice, once with an explicit repository."""
+    path = record_workspace / "claims.yml"
+    claims = yaml.safe_load(path.read_text())
+    claims["claims"].append({
+        "id": "enough", "kind": "proposition", "statement": "The tray contains at least four tokens.",
+    })
+    path.write_text(yaml.safe_dump(claims))
+    result_graph["reasonings"].append({
+        "id": "from-total", "relation": "supports", "use": "combine",
+        "premises": [{"premise": {"repository": "audit", "id": "derivation.count", "unit": "total"}}],
+        "conclusion": {"id": "claims.tray", "unit": "enough"},
+    })
+    return result_graph
+
+
+def _check_citation_errors(
+    root: Path, graph: dict, capsys: pytest.CaptureFixture[str], expected: dict[str, str],
+) -> None:
+    """Compare the draft diagnostics with the CLI reading the same graph after saving."""
+    file = root / "argument.yml"
+    saved = file.read_bytes()
+    issues = split_issues(graph, file=str(file))
+    assert file.read_bytes() == saved
+    file.write_text(yaml.safe_dump(graph))
+    with pytest.raises(SystemExit) as failure:
+        main(["support-impact", "argument.tray", "derivation.count#partition", "--root", str(root)])
+    assert failure.value.code == 2
+    output = capsys.readouterr()
+    assert not output.out
+    assert [issue["path"] for issue in issues] == list(expected)
+    for issue in issues:
+        assert issue["severity"] == "error"
+        assert expected[issue["path"]] in issue["message"]
+        assert issue["message"] in output.err
+
+
+@pytest.mark.parametrize("defect", ["missing", "malformed", "dependency", "duplicate"])
+def test_split_flags_every_citation_to_a_defective_proof(
+    record_workspace: Path, repeated_graph: dict, capsys: pytest.CaptureFixture[str], defect: str,
+) -> None:
+    """A proof-wide defect affects both citations and leaves the tally alone."""
+    draft = {**repeated_graph, "reasonings": repeated_graph["reasonings"][1:2]}
+    _workspace(record_workspace, draft)
+    path = record_workspace / "proof.yml"
+    proof = yaml.safe_load(path.read_text())
+    if defect == "missing":
+        path.unlink()
+        expected = "expected logismos:derivation@1 or logismos:derivation-detail@1"
+    else:
+        if defect == "malformed":
+            proof["moves"][0]["warrant"]["error"] = "invalid"
+            expected = "moves.0.warrant.error"
+        elif defect == "duplicate":
+            proof["moves"].append(proof["moves"][0].copy())
+            expected = "duplicate step" if "argument" in proof else "Duplicate derivation unit"
+        elif "argument" in proof:
+            proof["argument"] = {"id": "argument.missing"}
+            expected = "argument.missing"
+        else:
+            proof["moves"][0]["inputs"] = ["absent"]
+            expected = "moves[0].inputs[0] names 'absent'"
+        path.write_text(yaml.safe_dump(proof))
+    assert not split_issues(draft, file=str(record_workspace / "argument.yml"))
+    _check_citation_errors(record_workspace, repeated_graph, capsys, {
+        "reasonings[0].premises[0].premise": expected,
+        "reasonings[2].premises[0].premise": expected,
+    })
+
+
+@pytest.mark.parametrize("units", [
+    ("absent", "absent"), ("groups", "groups"), ("total", "absent"),
+    ("absent", "total"), ("groups", "absent"),
+])
+def test_split_flags_only_invalid_result_citations(
+    record_workspace: Path, repeated_graph: dict, capsys: pytest.CaptureFixture[str], units: tuple[str, str],
+) -> None:
+    """The validity of one result reference does not depend on the other citation."""
+    _workspace(record_workspace, repeated_graph)
+    expected = {}
+    for index, unit in zip((0, 2), units, strict=True):
+        repeated_graph["reasonings"][index]["premises"][0]["premise"]["unit"] = unit
+        if unit != "total":
+            expected[f"reasonings[{index}].premises[0].premise"] = f"unit: {unit}"
+    _check_citation_errors(record_workspace, repeated_graph, capsys, expected)
+
+
+@pytest.mark.parametrize("step", ["partition", "add"])
+def test_split_repeated_result_preserves_independent_support(
+    record_workspace: Path, repeated_graph: dict, capsys: pytest.CaptureFixture[str], step: str,
+) -> None:
+    """Both uses of the total depend on the step, but the independent count survives."""
+    workspace = _workspace(record_workspace, repeated_graph)
+    assert not split_issues(repeated_graph, file=str(record_workspace / "argument.yml"))
+    assert len(workspace.derivations["audit"]) == 1
+    main(["support-impact", "argument.tray", f"derivation.count#{step}", "--root", str(record_workspace)])
+    assert capsys.readouterr().out == (
+        "five · The tray contains five tokens.\n"
+        "  blocked: from-proof\n"
+        "  still available: from-count\n"
+        "  unresolved: none recorded\n"
+        "enough · The tray contains at least four tokens.\n"
+        "  blocked: from-total\n"
+        "  still available: none recorded\n"
+        "  unresolved: none recorded\n"
+    )
+
+
+def test_split_distinguishes_results_of_one_proof(
+    record_workspace: Path, repeated_graph: dict, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The partition result precedes the addition and survives its rejection."""
+    path = record_workspace / "proof.yml"
+    proof = yaml.safe_load(path.read_text())
+    result = {"id": "partitioned"}
+    if "argument" in proof:
+        links = record_workspace / "proof-graph.yml"
+        graph = yaml.safe_load(links.read_text())
+        graph["reasonings"].append({
+            "id": "partitioned", "relation": "supports",
+            "premises": [{"premise": {"id": proof["id"], "unit": "groups"}}],
+            "conclusion": {"id": proof["id"], "unit": "partitioned"},
+        })
+        links.write_text(yaml.safe_dump(graph))
+    else:
+        result["from"] = "groups"
+    proof["consequences"].append(result)
+    path.write_text(yaml.safe_dump(proof))
+    claims_path = record_workspace / "claims.yml"
+    claims = yaml.safe_load(claims_path.read_text())
+    claims["claims"][-1].update(id="colored", statement="The tray can be partitioned by color.")
+    claims_path.write_text(yaml.safe_dump(claims))
+    edge = repeated_graph["reasonings"][2]
+    edge["id"] = "from-partition"
+    edge["conclusion"]["unit"] = "colored"
+    edge["premises"][0]["premise"]["unit"] = "partitioned"
+    _workspace(record_workspace, repeated_graph)
+    assert not split_issues(repeated_graph, file=str(record_workspace / "argument.yml"))
+    for step in ("partition", "add"):
+        main(["support-impact", "argument.tray", f"derivation.count#{step}", "--root", str(record_workspace)])
+        output = capsys.readouterr().out
+        assert "blocked: from-proof\n  still available: from-count" in output
+        assert ("blocked: from-partition" in output) == (step == "partition")
+    edge["premises"][0]["premise"]["unit"] = "absent"
+    _check_citation_errors(record_workspace, repeated_graph, capsys, {
+        "reasonings[2].premises[0].premise": "unit: absent",
+    })
+
+
 def test_split_premise_rejects_same_label_in_another_set(record_workspace: Path, result_graph: dict) -> None:
     """An identical unit label in a second claim set does not identify a premise of this graph."""
     other = yaml.safe_load((record_workspace / "claims.yml").read_text())
