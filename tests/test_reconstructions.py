@@ -31,9 +31,9 @@ def test_reconstruction(reconstruction: Callable[[str], Path], name: str) -> Non
     repository = workspace.argument.repository
     assert workspace.derivations == {repository: [proof]}
 
-    opened = open_repository(root)
-    assert read_derivation(opened, Target(id=detail["id"])) == proof
-    shared = read_argument_workspace(opened, Target(id=graph["id"]))
+    reader = open_repository(root)
+    assert read_derivation(reader=reader, derivation=Target(id=detail["id"])) == proof
+    shared = read_argument_workspace(reader=reader, argument=Target(id=graph["id"]))
     assert shared.argument == workspace.argument
     assert shared.derivations == workspace.derivations
     assert shared.validate_references() == workspace.validate_references()

@@ -757,10 +757,10 @@ def test_cli_reads_a_premise_from_a_selected_repository(
                  "schemas/addressing.schema.yml", "schemas/observation.v1.schema.yml"):
         blobs[name] = Blob((argument_workspace / name).read_bytes())
     provider = MemoryProvider({commit: blobs})
-    repository = open_repository(argument_workspace, provider=provider)
-    resolution = repository.resolve(Target(remote, MEASUREMENT["id"]))
+    reader = open_repository(argument_workspace, provider=provider)
+    resolution = reader.resolve(Target(remote, MEASUREMENT["id"]))
     assert resolution.outcome is Outcome.RECORD, resolution.findings
-    loaded = repository.read(resolution)
+    loaded = reader.read(resolution)
     assert loaded.verified, loaded.findings
     monkeypatch.setattr(workspace, "open_repository", lambda root, *, config:
                         open_repository(root, config=config, provider=provider))

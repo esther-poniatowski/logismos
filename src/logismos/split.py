@@ -122,22 +122,22 @@ def split_issues(
         root = next((parent for parent in Path(file).resolve().parents if (parent / configuration).is_file()), None)
         if root is None:
             raise ValueError(f"Cannot locate {configuration} for this argument.")
-        repository = open_repository(root, config=root / configuration)
-        validate = _validators(root, repository.schema_registry)
-        read = cache(_record_reader(repository))
-        graph = _assemble(value, repository.identity.id, read, validate)
-        issues = case_issues(graph, repository=repository.identity.id)
+        reader = open_repository(root, config=root / configuration)
+        validate = _validators(root, reader.schema_registry)
+        read = cache(_record_reader(reader))
+        graph = _assemble(value, reader.identity.id, read, validate)
+        issues = case_issues(graph, repository=reader.identity.id)
         if issues:
             return [{**issue, "path": issue["path"] if issue["path"].startswith("reasonings[") else "claim_set"}
                     for issue in issues]
-        address = Target(repository.identity.id, graph["id"])
+        address = Target(reader.identity.id, graph["id"])
         workspace = _argument_workspace(address, read, validate, draft=graph)
         workspace.validate_references()
         return []
     except _PremiseErrors as error:
         return error.issues
     except ProofError as error:
-        return _proof_issues(graph, repository.identity.id, error.address, str(error))
+        return _proof_issues(graph, reader.identity.id, error.address, str(error))
     except (ValueError, KeyError, TypeError, OSError, ConfigurationError) as error:
         return [{"path": "", "severity": "error", "message": str(error)}]
 

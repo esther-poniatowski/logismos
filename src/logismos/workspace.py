@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import Any, cast
 
 import yaml
-from anagraphe_read import ADDRESSING_ID, Outcome, Repository, Target, addressing_schema, open_repository
+from anagraphe_read import (
+    ADDRESSING_ID, Outcome, RepositoryReader, Target, addressing_schema, open_repository,
+)
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
@@ -78,18 +80,18 @@ def load_argument_workspace(
     return read_argument_workspace(open_repository(root, config=config), argument)
 
 
-def read_argument_workspace(repository: Repository, argument: Target) -> ArgumentWorkspace:
-    """Read an argument through the caller's repository, sharing its record and schema caches."""
-    repository_id = repository.identity.id
+def read_argument_workspace(reader: RepositoryReader, argument: Target) -> ArgumentWorkspace:
+    """Read an argument through the caller's reader, sharing its record and schema caches."""
+    repository_id = reader.identity.id
     argument = argument.normalized(repository_id)
     if argument.repository != repository_id or argument.id is None or argument.unit is not None:
         raise ValueError("Select an argument record in the current repository.")
 
-    read = cache(_record_reader(repository))
+    read = cache(_record_reader(reader))
     selected = read(argument)
     if selected is None or selected[0] not in _ARGUMENTS:
         raise ValueError(f"Argument {argument.id} is unavailable.")
-    validator = _validators(repository.root, repository.schema_registry)
+    validator = _validators(reader.root, reader.schema_registry)
     return _argument_workspace(argument, read, validator)
 
 
@@ -115,16 +117,16 @@ def load_derivation(root: Path, derivation: Target, *, config: Path | None = Non
     return read_derivation(open_repository(root, config=config), derivation)
 
 
-def read_derivation(repository: Repository, derivation: Target) -> Mapping[str, Any]:
-    """Read a proof and its graph through the caller's open Anagraphe repository."""
-    address = derivation.normalized(repository.identity.id)
+def read_derivation(reader: RepositoryReader, derivation: Target) -> Mapping[str, Any]:
+    """Read a proof and its graph through the caller's Anagraphe reader."""
+    address = derivation.normalized(reader.identity.id)
     if address.id is None or address.unit is not None:
         raise ValueError("Select a derivation record.")
-    read = _record_reader(repository)
+    read = _record_reader(reader)
     loaded = read(address)
     if loaded is None or loaded[0] not in (DERIVATION, DETAIL):
         raise ValueError(f"Derivation {address} is unavailable.")
-    validator = _validators(repository.root, repository.schema_registry)
+    validator = _validators(reader.root, reader.schema_registry)
     contract, record = loaded
     _validate_record(address, record, validator(contract))
     if contract == DETAIL:
@@ -159,9 +161,9 @@ def open_argument_unit_resolver(
     The resolver returns None for a missing unit or a non-argument record.
     Record and unit ambiguities, and invalid argument records, raise ValueError.
     """
-    repository = open_repository(root, config=config)
-    read = _record_reader(repository)
-    validator = _validators(repository.root, repository.schema_registry)
+    reader = open_repository(root, config=config)
+    read = _record_reader(reader)
+    validator = _validators(reader.root, reader.schema_registry)
 
     @cache
     def units(address: Target) -> dict[Target, ArgumentUnitKind]:
@@ -181,18 +183,18 @@ def open_argument_unit_resolver(
         return kinds
 
     def resolve(target: Target) -> ArgumentUnitKind | None:
-        target = target.normalized(repository.identity.id)
+        target = target.normalized(reader.identity.id)
         return units(Target(target.repository, target.id)).get(target)
 
     return resolve
 
 
 def _record_reader(
-    repository: Repository,
+    reader: RepositoryReader,
 ) -> Callable[[Target], tuple[str, Mapping[str, Any]] | None]:
-    repository_id = repository.identity.id
+    repository_id = reader.identity.id
     available: dict[str, list[tuple[str, Mapping[str, Any]]]] = defaultdict(list)
-    for record in repository.records():
+    for record in reader.records():
         if record.contract in _CONTRACTS and record.identifier and not record.problem:
             available[record.identifier].append((record.contract, record.data))
     def read(address: Target) -> tuple[str, Mapping[str, Any]] | None:
@@ -201,9 +203,9 @@ def _record_reader(
             if len(matches) > 1:
                 raise ValueError(f"Duplicate record identifier {address.id}.")
             return matches[0] if matches else None
-        resolution = repository.resolve(address)
+        resolution = reader.resolve(address)
         if resolution.outcome is Outcome.RECORD:
-            loaded = repository.read(resolution)
+            loaded = reader.read(resolution)
             record = loaded.record
             if (loaded.verified and record is not None
                     and record.identifier == address.id
