@@ -5,9 +5,11 @@ from pathlib import Path
 
 import pytest
 import yaml
-from anagraphe_read import Target
+from anagraphe_read import Target, open_repository
 from logismos import derivation_routes
-from logismos.workspace import load_argument_workspace, load_derivation
+from logismos.workspace import (
+    load_argument_workspace, load_derivation, read_argument_workspace, read_derivation,
+)
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "reconstructions"
@@ -28,6 +30,13 @@ def test_reconstruction(reconstruction: Callable[[str], Path], name: str) -> Non
     assert not workspace.validate_references()
     repository = workspace.argument.repository
     assert workspace.derivations == {repository: [proof]}
+
+    opened = open_repository(root)
+    assert read_derivation(opened, Target(id=detail["id"])) == proof
+    shared = read_argument_workspace(opened, Target(id=graph["id"]))
+    assert shared.argument == workspace.argument
+    assert shared.derivations == workspace.derivations
+    assert shared.validate_references() == workspace.validate_references()
 
     moves = {move["id"]: move for move in proof["moves"]}
     assert moves.keys() == {move["id"] for move in detail["moves"]}

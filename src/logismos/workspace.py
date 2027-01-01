@@ -75,7 +75,11 @@ def load_argument_workspace(
     root: Path, argument: Target, *, config: Path | None = None
 ) -> ArgumentWorkspace:
     """Load a local argument and the records that it cites through the schema registry."""
-    repository = open_repository(root, config=config)
+    return read_argument_workspace(open_repository(root, config=config), argument)
+
+
+def read_argument_workspace(repository: Repository, argument: Target) -> ArgumentWorkspace:
+    """Read an argument through the caller's repository, sharing its record and schema caches."""
     repository_id = repository.identity.id
     argument = argument.normalized(repository_id)
     if argument.repository != repository_id or argument.id is None or argument.unit is not None:
@@ -108,7 +112,11 @@ def _argument_workspace(
 
 def load_derivation(root: Path, derivation: Target, *, config: Path | None = None) -> Mapping[str, Any]:
     """Load a proof by its record address, reconstructing graph-backed details in memory."""
-    repository = open_repository(root, config=config)
+    return read_derivation(open_repository(root, config=config), derivation)
+
+
+def read_derivation(repository: Repository, derivation: Target) -> Mapping[str, Any]:
+    """Read a proof and its graph through the caller's open Anagraphe repository."""
     address = derivation.normalized(repository.identity.id)
     if address.id is None or address.unit is not None:
         raise ValueError("Select a derivation record.")
