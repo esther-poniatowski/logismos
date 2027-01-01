@@ -27,7 +27,7 @@ dependencies:
     source:
       kind: git
       repository: https://github.com/esther-poniatowski/ekphrasis.git
-      commit: 4007df698639cad768ee672329e276f00d1e0d62
+      commit: e91d8c220b5d1b97679403fe1019825c68ea2417
       archive_roots:
         - specs/schema-registry.yml
         - specs/schemas

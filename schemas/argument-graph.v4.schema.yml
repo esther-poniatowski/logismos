@@ -200,6 +200,8 @@ $defs:
         - logismos:claims@1
         - logismos:derivation@1
         - logismos:derivation-detail@1
+        x-target-records:
+          logismos:claims@1: claim_set
         x-target-collections:
           logismos:claims@1: [claims]
           logismos:derivation@1: [consequences]

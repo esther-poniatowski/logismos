@@ -217,6 +217,18 @@ def result_graph(request: pytest.FixtureRequest, record_workspace: Path) -> dict
     }
 
 
+def test_split_premise_rejects_same_label_in_another_set(record_workspace: Path, result_graph: dict) -> None:
+    """An identical unit label in a second claim set does not identify a premise of this graph."""
+    other = yaml.safe_load((record_workspace / "claims.yml").read_text())
+    other["id"] = "claims.other"
+    (record_workspace / "other.yml").write_text(yaml.safe_dump(other))
+    result_graph["reasonings"][1]["premises"][0]["premise"]["id"] = other["id"]
+    with pytest.raises(ValueError, match=r"claims\.other.*expected logismos:derivation@1"):
+        _workspace(record_workspace, result_graph)
+    issues = split_issues(result_graph, file=str(record_workspace / "argument.yml"))
+    assert any("claims.other" in issue["message"] and issue["severity"] == "error" for issue in issues)
+
+
 def test_split_result_preserves_independent_support(
     record_workspace: Path, result_graph: dict, capsys: pytest.CaptureFixture[str],
 ) -> None:

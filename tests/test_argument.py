@@ -48,6 +48,7 @@ def test_split_graph_declares_inline_premise_selector() -> None:
     assert premise["x-target-contract"] == [
         "logismos:claims@1", "logismos:derivation@1", "logismos:derivation-detail@1",
     ]
+    assert premise["x-target-records"] == {"logismos:claims@1": "claim_set"}
     assert premise["x-target-collections"] == {
         "logismos:claims@1": ["claims"],
         "logismos:derivation@1": ["consequences"],
