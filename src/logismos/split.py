@@ -1,6 +1,7 @@
 """Resolve one argument, its claim collection and the declarations used by its scopes."""
 
 from collections.abc import Callable, Mapping
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -94,9 +95,7 @@ def split_issues(
     value: Record, *, file: str, configuration: str = "anagraphe.yml", **context: object
 ) -> list[CaseIssue]:
     """Check the graph being edited against the saved declarations and claims."""
-    from .workspace import _record_reader, _validators, _assemble
-    from .support_impact import _collect
-    from .premises import role_choices
+    from .workspace import _ProofReadError, _argument_workspace, _assemble, _record_reader, _validators
 
     try:
         root = next((parent for parent in Path(file).resolve().parents if (parent / configuration).is_file()), None)
@@ -104,12 +103,32 @@ def split_issues(
             raise ValueError(f"Cannot locate {configuration} for this argument.")
         repository = open_repository(root, config=root / configuration)
         validate = _validators(root, repository.schema_registry)
-        graph = _assemble(value, repository.identity.id, _record_reader(repository), validate)
+        read = cache(_record_reader(repository))
+        graph = _assemble(value, repository.identity.id, read, validate)
         issues = case_issues(graph, repository=repository.identity.id)
         if issues:
             return [{**issue, "path": issue["path"] if issue["path"].startswith("reasonings[") else "claim_set"}
                     for issue in issues]
-        _collect({repository.identity.id: [graph]}, roles=role_choices(validate(graph["_schema"]).schema))
+        address = Target(repository.identity.id, graph["id"])
+        workspace = _argument_workspace(address, read, validate, draft=graph)
+        workspace.validate_references()
         return []
+    except _ProofReadError as error:
+        return _proof_issues(graph, repository.identity.id, error.address, str(error))
     except (ValueError, KeyError, TypeError, OSError, ConfigurationError) as error:
         return [{"path": "", "severity": "error", "message": str(error)}]
+
+
+def _proof_issues(graph: Record, repository: str, address: Target, message: str) -> list[CaseIssue]:
+    """Mark each premise citing the rejected proof, or the graph for an indirect dependency."""
+    issues: list[CaseIssue] = []
+    for index, edge in enumerate(graph["reasonings"]):
+        for position, entry in enumerate(edge["premises"]):
+            reference = entry["premise"]
+            if isinstance(reference, str):
+                continue
+            target = Target.parse(reference).normalized(repository)
+            if Target(target.repository, target.id) == address:
+                path = f"reasonings[{index}].premises[{position}].premise"
+                issues.append({"path": path, "severity": "error", "message": message})
+    return issues or [{"path": "", "severity": "error", "message": message}]

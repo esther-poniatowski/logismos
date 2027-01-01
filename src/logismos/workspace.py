@@ -30,6 +30,14 @@ _CONTRACTS = (*_ARGUMENTS, DERIVATION, DETAIL, _EVIDENCE, CLAIMS, CASES)
 _OBSERVATION_SCHEMA = "https://github.com/esther-poniatowski/logismos/schemas/observation.v1.schema.yml"
 
 
+class _ProofReadError(ValueError):
+    """Keep the proof address available to a form without parsing diagnostic text."""
+
+    def __init__(self, address: Target, error: ValueError) -> None:
+        super().__init__(str(error))
+        self.address = address
+
+
 @dataclass(frozen=True)
 class ArgumentWorkspace:
     """The selected argument and its dependencies in selected repository states."""
@@ -86,7 +94,19 @@ def load_argument_workspace(
     if selected is None or selected[0] not in _ARGUMENTS:
         raise ValueError(f"Argument {argument.id} is unavailable.")
     validator = _validators(repository.root, repository.schema_registry)
-    arguments, derivations, evidence = _linked_records(argument, read, validator)
+    return _argument_workspace(argument, read, validator)
+
+
+def _argument_workspace(
+    argument: Target,
+    read: Callable[[Target], tuple[str, Record] | None],
+    validator: Callable[[str], Draft202012Validator],
+    *,
+    draft: Record | None = None,
+) -> ArgumentWorkspace:
+    """Follow the same dependencies for a saved argument or an assembled form draft."""
+    arguments, derivations, evidence = _linked_records(argument, read, validator, draft=draft)
+
     @cache
     def roles(contract: str) -> RoleChoices:
         return role_choices(validator(contract).schema)
@@ -214,6 +234,8 @@ def _linked_records(
     argument: Target,
     read: Callable[[Target], tuple[str, Mapping[str, Any]] | None],
     validator: Callable[[str], Draft202012Validator],
+    *,
+    draft: Record | None = None,
 ) -> tuple[
     dict[str, list[ArgumentRecord]], dict[str, list[DerivationRecord]], dict[str, list[EvidenceRecord]]
 ]:
@@ -228,19 +250,27 @@ def _linked_records(
         if address in seen:
             continue
         seen.add(address)
-        loaded = read(address)
-        if loaded is None:
-            continue
-        contract, record = loaded
         assert address.repository is not None
-        _validate_record(address, record, validator(contract))
-        if contract in SPLIT_GRAPHS:
-            record = _assemble(record, address.repository, read, validator)
-        if contract == DETAIL:
-            pending.append(Target(address.repository, record["argument"]["id"]))
-            record = _reconstruct(address, record, read, validator)
-        elif contract == DERIVATION:
-            check_local_references(address, record)
+        if address == argument and draft is not None:
+            # Ekphrasis validates the draft shape and supplies its current fields in memory.
+            contract, record = draft["_schema"], draft
+        else:
+            loaded = read(address)
+            if loaded is None:
+                continue
+            contract, record = loaded
+            _validate_record(address, record, validator(contract))
+            if contract in SPLIT_GRAPHS:
+                record = _assemble(record, address.repository, read, validator)
+        if contract in (DETAIL, DERIVATION):
+            try:
+                if contract == DETAIL:
+                    pending.append(Target(address.repository, record["argument"]["id"]))
+                    record = _reconstruct(address, record, read, validator)
+                else:
+                    check_local_references(address, record)
+            except ValueError as error:
+                raise _ProofReadError(address, error) from error
         if contract in GRAPH_SCHEMAS:
             arguments[address.repository].append(cast(ArgumentRecord, record))
             references = [

@@ -229,6 +229,41 @@ def test_split_premise_rejects_same_label_in_another_set(record_workspace: Path,
     assert any("claims.other" in issue["message"] and issue["severity"] == "error" for issue in issues)
 
 
+def test_split_checks_cited_proof_in_draft(
+    record_workspace: Path, result_graph: dict, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A declared result still needs a readable proof, including its graph when linked."""
+    draft = {**result_graph, "reasonings": result_graph["reasonings"][1:]}
+    _workspace(record_workspace, draft)
+    path = record_workspace / "proof.yml"
+    proof = yaml.safe_load(path.read_text())
+    if proof["_schema"] == "logismos:derivation@1":
+        proof["moves"][0]["inputs"] = ["absent"]
+        expected = "moves[0].inputs[0] names 'absent'"
+    else:
+        proof["argument"] = {"id": "argument.missing"}
+        expected = "argument.missing"
+    path.write_text(yaml.safe_dump(proof))
+
+    file = record_workspace / "argument.yml"
+    assert not split_issues(draft, file=str(file))
+    issues = split_issues(result_graph, file=str(file))
+    assert yaml.safe_load(file.read_text()) == draft
+
+    file.write_text(yaml.safe_dump(result_graph))
+    with pytest.raises(SystemExit) as failure:
+        main(["support-impact", "argument.tray", "derivation.count#partition", "--root", str(record_workspace)])
+    assert failure.value.code == 2
+    output = capsys.readouterr()
+    assert not output.out
+    assert expected in output.err
+    assert len(issues) == 1
+    assert issues[0]["severity"] == "error"
+    assert issues[0]["path"] == "reasonings[0].premises[0].premise"
+    assert issues[0]["message"] in output.err
+    assert expected in issues[0]["message"]
+
+
 def test_split_result_preserves_independent_support(
     record_workspace: Path, result_graph: dict, capsys: pytest.CaptureFixture[str],
 ) -> None:
